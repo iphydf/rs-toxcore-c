@@ -42,7 +42,7 @@ impl PairingCode {
     }
 }
 
-/// Codes the home device has handed out, each good for one device.
+/// Codes that the home device handed out. Each code is good for one device.
 #[derive(Default)]
 pub struct Pairing {
     codes: Vec<(PairingCode, Instant)>,

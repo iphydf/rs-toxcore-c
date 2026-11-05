@@ -1,4 +1,5 @@
 load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rust_test", "rustfmt_test")
+load("//rs-rustoks:defs.bzl", "rs_rustoks")
 
 rust_library(
     name = "tox-proto",
@@ -16,7 +17,6 @@ TEST_SRCS = glob(["tests/*.rs"])
         name = src.replace("tests/", "").replace(".rs", "").replace("_", "-"),
         srcs = [src],
         edition = "2024",
-        rustc_flags = ["-Clink-arg=-fuse-ld=bfd"],
         deps = [
             ":tox-proto",
             "@crates//:rmp",
@@ -32,6 +32,12 @@ RUST_TARGETS = [":tox-proto"] + [
 
 rust_clippy(
     name = "clippy",
+    testonly = True,
+    deps = RUST_TARGETS,
+)
+
+rs_rustoks(
+    name = "rustoks",
     testonly = True,
     deps = RUST_TARGETS,
 )

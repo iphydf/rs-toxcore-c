@@ -1,3 +1,20 @@
+#![deny(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::let_underscore_must_use,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable,
+    clippy::unused_result_ok,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::wildcard_enum_match_arm
+)]
+#![forbid(unsafe_code)]
 use std::io::{Read, Write};
 use std::sync::Arc;
 
@@ -9,11 +26,17 @@ pub use tox_proto_derive::{ToxDeserialize, ToxProto, ToxSerialize};
 
 extern crate self as tox_proto;
 
-/// The longest string or byte string a value may claim, so a claimed length
-/// can't make the reader allocate more.
+/// Maximum length of a string or byte string. A peer can't make the reader
+/// allocate more by claiming a longer length.
 pub const MAX_MESSAGE_SIZE: usize = 1_048_576;
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Converts a length to the u32 that msgpack writes. Fails above `u32::MAX`.
+fn wire_len(len: usize) -> Result<u32> {
+    u32::try_from(len)
+        .map_err(|_| Error::Serialize(format!("{len} items are too many for msgpack")))
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -36,7 +59,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io(e) => Some(e),
-            _ => None,
+            Error::Deserialize(_) | Error::Serialize(_) => None,
         }
     }
 }
@@ -50,27 +73,31 @@ impl From<std::io::Error> for Error {
 pub trait ToxSize {
     const SIZE: Option<usize> = None;
     const IS_BYTE_LIKE: bool = false;
+    #[expect(
+        clippy::expect_used,
+        reason = "types without a size implement flat_len"
+    )]
     fn flat_len(&self) -> usize {
         Self::SIZE.expect("flat_len called on dynamic type")
     }
 }
 
 pub trait ToxSerialize: ToxSize {
-    /// Serializes the type into a MessagePack binary stream using positional arrays.
+    /// Writes the value to a MessagePack stream, with fields by position.
     ///
-    /// # Serialization Rules
+    /// # Encoding
     ///
-    /// `ToxProto` follows these rules, described in full in `ENCODING.md`:
+    /// `ENCODING.md` has the full rules:
     ///
-    /// 1. **Structs**: Serialized as a MessagePack array of length `N` (number of fields).
-    ///    Example: `struct S { a: u32, b: u32 }` -> `[a, b]`
+    /// 1. **Structs** are an array of the `N` fields.
+    ///    E.g. `struct S { a: u32, b: u32 }` is `[a, b]`.
     ///
-    /// 2. **Enums**: Serialized as a 2-element nested array: `[variant_tag, payload]`.
-    ///    - **Multi-field variants**: `payload` is an array: `[tag, [f0, f1, ...]]`.
-    ///    - **Single-field variants**: `payload` is the field: `[tag, f0]`.
-    ///    - **Unit variants**: Serialized as a naked integer (the tag).
+    /// 2. **Enums** are an array of 2: `[variant_tag, payload]`.
+    ///    - **Variants with several fields** have an array as payload: `[tag, [f0, f1, ...]]`.
+    ///    - **Variants with one field** have the field as payload: `[tag, f0]`.
+    ///    - **Unit variants** are just the tag.
     ///
-    /// 3. **Flat Structs**: `#[tox(flat)]` skips the array header (Transparent Wrapping).
+    /// 3. **Flat structs** (`#[tox(flat)]`) have no array header.
     fn serialize<W: Write>(&self, writer: &mut W) -> Result<()>;
 
     #[inline]
@@ -80,12 +107,12 @@ pub trait ToxSerialize: ToxSize {
         ))
     }
 
-    /// Writes `items` as one array. Bytes write theirs as a `bin` instead.
+    /// Writes `items` as one array. `u8` overrides this to write a `bin`.
     fn serialize_seq<W: Write>(items: &[Self], writer: &mut W) -> Result<()>
     where
         Self: Sized,
     {
-        rmp::encode::write_array_len(writer, items.len() as u32)
+        rmp::encode::write_array_len(writer, wire_len(items.len())?)
             .map(|_| ())
             .map_err(|e| Error::Serialize(e.to_string()))?;
         for item in items {
@@ -105,7 +132,7 @@ pub trait ToxDeserialize: Sized + ToxSize {
         ))
     }
 
-    /// Reads what [`ToxSerialize::serialize_seq`] wrote.
+    /// Reads a sequence written by [`ToxSerialize::serialize_seq`].
     fn deserialize_seq<R: Read>(reader: &mut R) -> Result<Vec<Self>> {
         let len =
             rmp::decode::read_array_len(reader).map_err(|e| Error::Deserialize(e.to_string()))?;
@@ -131,15 +158,16 @@ pub trait ToxDeserialize: Sized + ToxSize {
     }
 }
 
-/// Encoded as an array of its fields, so it can gain fields at the end; the
-/// derive implements it for every struct that isn't `#[tox(flat)]`.
+/// A struct encoded as an array of fields, so new versions can add fields at
+/// the end. The derive implements this for every struct that isn't
+/// `#[tox(flat)]`.
 pub trait Fields {}
 
 /// The type one variant of the `#[tox(lenient)]` enum `E` wraps, so that the
 /// variant can be found by type. The derive implements it.
 pub trait Variant<E>: Sized + Into<E> {
     /// The variant's tag.
-    const KIND: u32;
+    const KIND: u8;
 
     fn of(value: &E) -> Option<&Self>;
 }
@@ -213,10 +241,9 @@ impl<T: ToxDeserialize> ToxDeserialize for Arc<T> {
     }
 }
 
-/// Skips a single MessagePack value. It walks the value without recursion,
-/// counting what is left of it, and reads a claimed length into nothing, so a
-/// peer's value can neither overflow the stack by nesting nor make it
-/// allocate more than it sends.
+/// Skips a single MessagePack value. This doesn't recurse: it counts the values
+/// still to skip. Lengths are skipped by reading into nothing, so a peer can't
+/// overflow the stack with deep nesting or make us allocate more than it sends.
 pub fn skip_value<R: Read>(reader: &mut R) -> Result<()> {
     use rmp::Marker;
     fn length<R: Read, const N: usize>(reader: &mut R) -> Result<u64> {
@@ -229,7 +256,7 @@ pub fn skip_value<R: Read>(reader: &mut R) -> Result<()> {
         left -= 1;
         let marker =
             rmp::decode::read_marker(reader).map_err(|e| Error::Deserialize(format!("{:?}", e)))?;
-        // The bytes it holds, and the values it's made of.
+        // Number of bytes in this value, and number of nested values.
         let (bytes, values) = match marker {
             Marker::FixPos(_) | Marker::FixNeg(_) | Marker::Null | Marker::True | Marker::False => {
                 (0, 0)
@@ -248,7 +275,7 @@ pub fn skip_value<R: Read>(reader: &mut R) -> Result<()> {
             Marker::FixMap(len) => (0, 2 * u64::from(len)),
             Marker::Map16 => (0, 2 * length::<_, 2>(reader)?),
             Marker::Map32 => (0, 2 * length::<_, 4>(reader)?),
-            // An extension's type, then its data.
+            // Extensions have a type byte and then the data.
             Marker::FixExt1 => (1 + 1, 0),
             Marker::FixExt2 => (1 + 2, 0),
             Marker::FixExt4 => (1 + 4, 0),
@@ -271,12 +298,10 @@ pub fn skip_value<R: Read>(reader: &mut R) -> Result<()> {
     Ok(())
 }
 
-/// Upper bound on the initial preallocation hint for peer-supplied
-/// collection lengths. The wire may legitimately carry collections
-/// larger than this — the container simply grows naturally past the
-/// hint — but a hostile peer cannot force a huge allocation up
-/// front before a single element is read. Sized well above the largest
-/// batches the protocols send.
+/// Upper bound on the initial preallocation for collection lengths from peers.
+/// Collections may be larger than this and grow past it, but a peer can't force
+/// a huge allocation before sending a single element. This is well above the
+/// largest batches the protocols send.
 const DESERIALIZE_CAPACITY_HINT_CAP: usize = 1024;
 
 #[inline]
@@ -310,6 +335,7 @@ pub fn capture_value<R: Read>(reader: &mut R) -> Result<Vec<u8>> {
 }
 
 /// Helper to read an enum header, supporting both naked discriminators and array-wrapped variants.
+#[expect(clippy::wildcard_enum_match_arm, reason = "other markers aren't enums")]
 pub fn read_enum_header<R: Read>(reader: &mut R) -> Result<(u8, u32)> {
     use rmp::Marker;
     let marker =
@@ -317,15 +343,15 @@ pub fn read_enum_header<R: Read>(reader: &mut R) -> Result<(u8, u32)> {
     match marker {
         Marker::FixPos(idx) => Ok((idx, 1)),
         Marker::U8 => {
-            // Read raw data byte. Marker was already consumed by read_marker.
-            // rmp::decode::read_u8 would re-read the marker (reads marker+data).
+            // Read the data byte directly. read_marker already consumed the
+            // marker, so we can't use rmp::decode::read_u8 here.
             let mut buf = [0u8; 1];
             reader.read_exact(&mut buf)?;
             Ok((buf[0], 1))
         }
         Marker::FixArray(len) => {
             let idx = u8::deserialize(reader)?;
-            Ok((idx, len as u32))
+            Ok((idx, u32::from(len)))
         }
         Marker::Array16 => {
             // Read raw 2-byte big-endian length. Marker already consumed.
@@ -333,7 +359,7 @@ pub fn read_enum_header<R: Read>(reader: &mut R) -> Result<(u8, u32)> {
             reader.read_exact(&mut buf)?;
             let len = u16::from_be_bytes(buf);
             let idx = u8::deserialize(reader)?;
-            Ok((idx, len as u32))
+            Ok((idx, u32::from(len)))
         }
         Marker::Array32 => {
             // Read raw 4-byte big-endian length. Marker already consumed.
@@ -407,12 +433,17 @@ impl<T: ToxDeserialize> ToxDeserialize for std::sync::RwLock<T> {
 // Primitives
 macro_rules! impl_rmp_int {
     ($ty:ty, $encoder:ident, $decoder:ident) => {
+        impl_rmp_int!($ty, $encoder, $decoder, |v: $ty| -> Result<_> {
+            Ok(v.into())
+        });
+    };
+    ($ty:ty, $encoder:ident, $decoder:ident, $wide:expr) => {
         impl ToxSize for $ty {
             const SIZE: Option<usize> = Some(std::mem::size_of::<$ty>());
         }
         impl ToxSerialize for $ty {
             fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
-                rmp::encode::$encoder(writer, *self as _)
+                rmp::encode::$encoder(writer, ($wide)(*self)?)
                     .map(|_| ())
                     .map_err(|e| Error::Serialize(e.to_string()))
             }
@@ -442,7 +473,7 @@ impl ToxSize for u8 {
 
 impl ToxSerialize for u8 {
     fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
-        rmp::encode::write_uint(writer, *self as u64)
+        rmp::encode::write_uint(writer, u64::from(*self))
             .map(|_| ())
             .map_err(|e| Error::Serialize(e.to_string()))
     }
@@ -455,8 +486,8 @@ impl ToxSerialize for u8 {
     }
 }
 
-/// `len` bytes, taking room only for those there are, as a claimed length
-/// may be far more.
+/// Reads `len` bytes. We only allocate for the bytes that are actually there,
+/// as a claimed length may be far more.
 fn read_bytes<R: Read>(reader: &mut R, len: u32) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader.take(u64::from(len)).read_to_end(&mut bytes)?;
@@ -496,12 +527,14 @@ impl ToxDeserialize for u8 {
 impl_rmp_int!(u16, write_uint, read_int);
 impl_rmp_int!(u32, write_uint, read_int);
 impl_rmp_int!(u64, write_uint, read_int);
-impl_rmp_int!(usize, write_uint, read_int);
+impl_rmp_int!(usize, write_uint, read_int, |v: usize| u64::try_from(v)
+    .map_err(|e| Error::Serialize(e.to_string())));
 impl_rmp_int!(i8, write_sint, read_int);
 impl_rmp_int!(i16, write_sint, read_int);
 impl_rmp_int!(i32, write_sint, read_int);
 impl_rmp_int!(i64, write_sint, read_int);
-impl_rmp_int!(isize, write_sint, read_int);
+impl_rmp_int!(isize, write_sint, read_int, |v: isize| i64::try_from(v)
+    .map_err(|e| Error::Serialize(e.to_string())));
 
 impl ToxSize for f32 {
     const SIZE: Option<usize> = Some(4);
@@ -556,14 +589,14 @@ impl ToxSize for char {
 }
 impl ToxSerialize for char {
     fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
-        rmp::encode::write_uint(writer, *self as u64)
+        rmp::encode::write_uint(writer, u64::from(*self))
             .map(|_| ())
             .map_err(|e| Error::Serialize(e.to_string()))
     }
     #[inline]
     fn serialize_flat<W: Write>(&self, writer: &mut W) -> Result<()> {
         writer
-            .write_all(&(*self as u32).to_be_bytes())
+            .write_all(&u32::from(*self).to_be_bytes())
             .map_err(Error::Io)
     }
 }
@@ -722,11 +755,14 @@ impl ToxSerialize for [u8] {
 impl<T: ToxSize> ToxSize for Vec<T> {
     const IS_BYTE_LIKE: bool = T::IS_BYTE_LIKE;
     fn flat_len(&self) -> usize {
-        if let Some(item_size) = T::SIZE {
-            self.len() * item_size
-        } else {
-            panic!("flat_len called on dynamic Vec")
-        }
+        #[expect(
+            clippy::panic,
+            reason = "only flat types are written flat, and this Vec isn't one"
+        )]
+        let Some(item_size) = T::SIZE else {
+            panic!("flat_len called on dynamic Vec");
+        };
+        self.len() * item_size
     }
 }
 impl<T: ToxSerialize> ToxSerialize for Vec<T> {
@@ -760,7 +796,7 @@ impl<T: ToxDeserialize> ToxDeserialize for Vec<T> {
 impl<T: ToxSize> ToxSize for std::collections::VecDeque<T> {}
 impl<T: ToxSerialize> ToxSerialize for std::collections::VecDeque<T> {
     fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
-        rmp::encode::write_array_len(writer, self.len() as u32)
+        rmp::encode::write_array_len(writer, wire_len(self.len())?)
             .map(|_| ())
             .map_err(|e| Error::Serialize(e.to_string()))?;
         for item in self {
@@ -844,16 +880,16 @@ macro_rules! impl_tox_tuple {
         }
         impl<$($ty: ToxSerialize),*> ToxSerialize for ($($ty,)*) {
             fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
-                #[allow(non_snake_case)]
+                #[expect(non_snake_case, reason = "the elements are named after their types")]
                 let ($($ty,)*) = self;
                 let count = count_tuple_elements!($($ty),*);
-                rmp::encode::write_array_len(writer, count as u32).map(|_| ()).map_err(|e| Error::Serialize(e.to_string()))?;
+                rmp::encode::write_array_len(writer, wire_len(count)?).map(|_| ()).map_err(|e| Error::Serialize(e.to_string()))?;
                 $($ty.serialize(writer)?;)*
                 Ok(())
             }
             #[inline]
             fn serialize_flat<W: Write>(&self, writer: &mut W) -> Result<()> {
-                #[allow(non_snake_case)]
+                #[expect(non_snake_case, reason = "the elements are named after their types")]
                 let ($($ty,)*) = self;
                 $($ty.serialize_flat(writer)?;)*
                 Ok(())
@@ -864,7 +900,7 @@ macro_rules! impl_tox_tuple {
             fn deserialize<R: Read>(reader: &mut R) -> Result<Self> {
                 let count = count_tuple_elements!($($ty),*);
                 let len = rmp::decode::read_array_len(reader).map_err(|e| Error::Deserialize(e.to_string()))?;
-                if len != count as u32 {
+                if len != wire_len(count)? {
                     return Err(Error::Deserialize(format!("Tuple length mismatch: expected {}, got {}", count, len)));
                 }
                 Ok(($($ty::deserialize(reader)?,)*))
@@ -890,7 +926,7 @@ impl_tox_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10);
 impl<K: ToxSize, V: ToxSize, S> ToxSize for std::collections::HashMap<K, V, S> {}
 impl<K: ToxSerialize, V: ToxSerialize, S> ToxSerialize for std::collections::HashMap<K, V, S> {
     fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
-        rmp::encode::write_map_len(writer, self.len() as u32)
+        rmp::encode::write_map_len(writer, wire_len(self.len())?)
             .map(|_| ())
             .map_err(|e| Error::Serialize(e.to_string()))?;
         for (k, v) in self {
@@ -926,7 +962,7 @@ impl<
 impl<K: ToxSize, V: ToxSize> ToxSize for std::collections::BTreeMap<K, V> {}
 impl<K: ToxSerialize, V: ToxSerialize> ToxSerialize for std::collections::BTreeMap<K, V> {
     fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
-        rmp::encode::write_map_len(writer, self.len() as u32)
+        rmp::encode::write_map_len(writer, wire_len(self.len())?)
             .map(|_| ())
             .map_err(|e| Error::Serialize(e.to_string()))?;
         for (k, v) in self {
@@ -956,7 +992,7 @@ impl<K: ToxDeserialize + Ord, V: ToxDeserialize> ToxDeserialize
 impl<T: ToxSize, S> ToxSize for std::collections::HashSet<T, S> {}
 impl<T: ToxSerialize, S> ToxSerialize for std::collections::HashSet<T, S> {
     fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
-        rmp::encode::write_array_len(writer, self.len() as u32)
+        rmp::encode::write_array_len(writer, wire_len(self.len())?)
             .map(|_| ())
             .map_err(|e| Error::Serialize(e.to_string()))?;
         for item in self {
@@ -986,7 +1022,7 @@ impl<T: ToxDeserialize + Eq + std::hash::Hash, S: std::hash::BuildHasher + Defau
 impl<T: ToxSize> ToxSize for std::collections::BTreeSet<T> {}
 impl<T: ToxSerialize> ToxSerialize for std::collections::BTreeSet<T> {
     fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
-        rmp::encode::write_array_len(writer, self.len() as u32)
+        rmp::encode::write_array_len(writer, wire_len(self.len())?)
             .map(|_| ())
             .map_err(|e| Error::Serialize(e.to_string()))?;
         for item in self {
@@ -1094,15 +1130,21 @@ impl ToxSerialize for std::time::Duration {
     }
 }
 
+/// Nanoseconds a `Duration` can be made from.
+fn nanos_of(nanos: u128) -> Result<u64> {
+    u64::try_from(nanos)
+        .map_err(|_| Error::Deserialize(format!("{nanos} ns is too long a duration")))
+}
+
 impl ToxDeserialize for std::time::Duration {
     fn deserialize<R: Read>(reader: &mut R) -> Result<Self> {
         let nanos = u128::deserialize(reader)?;
-        Ok(std::time::Duration::from_nanos(nanos as u64))
+        Ok(std::time::Duration::from_nanos(nanos_of(nanos)?))
     }
     #[inline]
     fn deserialize_flat<R: Read>(reader: &mut R) -> Result<Self> {
         let nanos = u128::deserialize_flat(reader)?;
-        Ok(std::time::Duration::from_nanos(nanos as u64))
+        Ok(std::time::Duration::from_nanos(nanos_of(nanos)?))
     }
 }
 
@@ -1118,7 +1160,8 @@ pub fn deserialize<T: ToxDeserialize>(bytes: &[u8]) -> Result<T> {
     T::deserialize(&mut cursor)
 }
 
-/// Like [`deserialize`], but `bytes` must hold exactly one value.
+/// Deserializes a value from `bytes` and fails if there are bytes left after
+/// it.
 pub fn deserialize_exact<T: ToxDeserialize>(bytes: &[u8]) -> Result<T> {
     let mut cursor = std::io::Cursor::new(bytes);
     let value = T::deserialize(&mut cursor)?;

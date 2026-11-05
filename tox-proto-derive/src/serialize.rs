@@ -1,21 +1,12 @@
+use crate::has_tox_flag;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Data, DeriveInput, Fields, Index};
 
 pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
     let name = &input.ident;
-    let mut is_flat = false;
+    let is_flat = has_tox_flag(&input.attrs, "flat");
 
-    for attr in &input.attrs {
-        if attr.path().is_ident("tox") {
-            let _ = attr.parse_nested_meta(|meta| {
-                if meta.path.is_ident("flat") {
-                    is_flat = true;
-                }
-                Ok(())
-            });
-        }
-    }
     let mut generics = input.generics.clone();
     for param in &mut generics.params {
         if let syn::GenericParam::Type(t) = param {
@@ -29,17 +20,7 @@ pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
         Data::Struct(s) => {
             let mut active_fields = Vec::new();
             for (i, f) in s.fields.iter().enumerate() {
-                let mut skip = false;
-                for attr in &f.attrs {
-                    if attr.path().is_ident("tox") {
-                        let _ = attr.parse_nested_meta(|meta| {
-                            if meta.path.is_ident("skip") {
-                                skip = true;
-                            }
-                            Ok(())
-                        });
-                    }
-                }
+                let skip = has_tox_flag(&f.attrs, "skip");
                 if !skip {
                     let accessor = if let Some(ident) = &f.ident {
                         quote!(self.#ident)
@@ -51,7 +32,10 @@ pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
                 }
             }
 
-            let field_count = active_fields.len();
+            let field_count = match crate::wire_count(active_fields.len(), name) {
+                Ok(n) => n,
+                Err(e) => return e.to_compile_error(),
+            };
             let field_accessors: Vec<_> = active_fields.iter().map(|(a, _)| a.clone()).collect();
             let field_types: Vec<_> = active_fields.iter().map(|(_, t)| *t).collect();
 
@@ -74,18 +58,12 @@ pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
                     quote! {
                         #accessor.serialize(writer)
                     }
-                } else {
+                } else if let (Some((last_field_type, other_types)), Some(last_field_accessor)) =
+                    (field_types.split_last(), field_accessors.last())
+                {
                     // Multiple fields
-                    let last_field_type = field_types.last().unwrap();
-                    let last_field_accessor = field_accessors.last().unwrap();
-
-                    let all_but_last_byte_like = if field_count > 1 {
-                        let other_types = &field_types[..field_count - 1];
-                        quote! {
-                            true #(&& <#other_types as ::tox_proto::ToxSize>::IS_BYTE_LIKE)*
-                        }
-                    } else {
-                        quote! { true }
+                    let all_but_last_byte_like = quote! {
+                        true #(&& <#other_types as ::tox_proto::ToxSize>::IS_BYTE_LIKE)*
                     };
 
                     let is_binary_concatenation = quote! {
@@ -99,28 +77,27 @@ pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
                         })
                         .collect();
 
-                    let other_types = if field_count > 1 {
-                        &field_types[..field_count - 1]
-                    } else {
-                        &[]
-                    };
-
                     quote! {
                         if #is_binary_concatenation {
                             // Rule 2: Binary Concatenation
                             let other_fields_size = 0 #(+ <#other_types as ::tox_proto::ToxSize>::SIZE.expect("Field must be flat"))*;
                             let total_size = other_fields_size + (&#last_field_accessor).flat_len();
-                            ::tox_proto::rmp::encode::write_bin_len(writer, total_size as u32)
+                            let total_size = u32::try_from(total_size)
+                                .map_err(|e| ::tox_proto::Error::Serialize(e.to_string()))?;
+                            ::tox_proto::rmp::encode::write_bin_len(writer, total_size)
                                 .map_err(|e| ::tox_proto::Error::Serialize(e.to_string()))?;
                             self.serialize_flat(writer)
                         } else {
                             // Rule 4: Default Fallback
-                            ::tox_proto::rmp::encode::write_array_len(writer, #field_count as u32)
+                            ::tox_proto::rmp::encode::write_array_len(writer, #field_count)
                                 .map_err(|e| ::tox_proto::Error::Serialize(e.to_string()))?;
                             #(#field_serialization)*
                             Ok(())
                         }
                     }
+                } else {
+                    syn::Error::new_spanned(name, "a #[tox(flat)] struct needs a field")
+                        .to_compile_error()
                 }
             } else {
                 let field_serialization: Vec<_> = field_accessors
@@ -130,7 +107,7 @@ pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
                     })
                     .collect();
                 quote! {
-                    ::tox_proto::rmp::encode::write_array_len(writer, #field_count as u32)
+                    ::tox_proto::rmp::encode::write_array_len(writer, #field_count)
                         .map_err(|e| ::tox_proto::Error::Serialize(e.to_string()))?;
                     #(#field_serialization)*
                     Ok(())
@@ -140,7 +117,10 @@ pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
             (serialize, serialize_flat)
         }
         Data::Enum(e) => {
-            let idxs = crate::discriminants(&e.variants);
+            let idxs = match crate::discriminants(&e.variants) {
+                Ok(idxs) => idxs,
+                Err(e) => return e.to_compile_error(),
+            };
             let arms: Vec<_> = e
                 .variants
                 .iter()
@@ -148,29 +128,22 @@ pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
                 .map(|(v, idx)| {
                     let v_ident = &v.ident;
 
-                    // Detect #[tox(catch_all)]
-                    let mut is_catch_all = false;
-                    for attr in &v.attrs {
-                        if attr.path().is_ident("tox") {
-                            let _ = attr.parse_nested_meta(|meta| {
-                                if meta.path.is_ident("catch_all") {
-                                    is_catch_all = true;
-                                }
-                                Ok(())
-                            });
-                        }
-                    }
+                    let is_catch_all = has_tox_flag(&v.attrs, "catch_all");
 
                     if is_catch_all {
                         // Serialize with stored discriminant, not compile-time idx
                         return quote! {
                             #name::#v_ident { discriminant, data } => {
                                 if data.is_empty() {
-                                    (*discriminant as u8).serialize(writer)?;
+                                    u8::try_from(*discriminant)
+                                        .map_err(|e| ::tox_proto::Error::Serialize(e.to_string()))?
+                                        .serialize(writer)?;
                                 } else {
                                     ::tox_proto::rmp::encode::write_array_len(writer, 2)
                                         .map_err(|e| ::tox_proto::Error::Serialize(e.to_string()))?;
-                                    (*discriminant as u8).serialize(writer)?;
+                                    u8::try_from(*discriminant)
+                                        .map_err(|e| ::tox_proto::Error::Serialize(e.to_string()))?
+                                        .serialize(writer)?;
                                     writer.write_all(data)?;
                                 }
                             }
@@ -197,7 +170,10 @@ pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
                             let bindings: Vec<_> = (0..f.unnamed.len())
                                 .map(|i| quote::format_ident!("f{}", i))
                                 .collect();
-                            let inner_count = f.unnamed.len() as u32;
+                            let inner_count = match crate::wire_count(f.unnamed.len(), v_ident) {
+                                Ok(n) => n,
+                                Err(e) => return e.to_compile_error(),
+                            };
                             quote! {
                                 #name::#v_ident(#(#bindings),*) => {
                                     ::tox_proto::rmp::encode::write_array_len(writer, 2)
@@ -210,7 +186,7 @@ pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
                             }
                         }
                         Fields::Named(f) if f.named.len() == 1 => {
-                            let ident = f.named[0].ident.as_ref().unwrap();
+                            let ident = &f.named[0].ident;
                             quote! {
                                 #name::#v_ident { #ident } => {
                                     ::tox_proto::rmp::encode::write_array_len(writer, 2)
@@ -222,7 +198,10 @@ pub fn derive_tox_serialize_impl(input: DeriveInput) -> TokenStream {
                         }
                         Fields::Named(f) => {
                             let idents: Vec<_> = f.named.iter().map(|f| &f.ident).collect();
-                            let inner_count = f.named.len() as u32;
+                            let inner_count = match crate::wire_count(f.named.len(), v_ident) {
+                                Ok(n) => n,
+                                Err(e) => return e.to_compile_error(),
+                            };
                             quote! {
                                 #name::#v_ident { #(#idents),* } => {
                                     ::tox_proto::rmp::encode::write_array_len(writer, 2)

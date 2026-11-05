@@ -61,7 +61,8 @@ fn test_unknown_unit_variant() {
 
 #[test]
 fn test_unknown_roundtrip() {
-    // Serialize V2::C, deserialize as V1, re-serialize, deserialize as V2 → recover original.
+    // Encode V2::C, decode it as V1 and encode that again. Decoding the result as V2 must
+    // give the original.
     let original = EnumV2::C("roundtrip payload".to_string());
     let encoded_v2 = serialize(&original).expect("serialize V2::C");
 
@@ -154,16 +155,15 @@ fn test_enum_without_catch_all_rejects_unknown() {
 
 #[test]
 fn test_high_discriminant_roundtrip() {
-    // Discriminant 127: max fixpos value in msgpack (single byte 0x7f).
+    // Discriminant 127 is the largest msgpack fixpos, a single byte 0x7f.
     let wire_127 = vec![0x7f];
     let v1: EnumV1 = deserialize(&wire_127).expect("should capture disc 127");
     assert!(matches!(&v1, EnumV1::Unknown { discriminant: 127, data } if data.is_empty()));
     assert_eq!(serialize(&v1).unwrap(), wire_127, "disc 127 byte fidelity");
 
-    // Discriminant 255: requires msgpack u8 marker (0xcc, 0xff).
-    // This exercises the Marker::U8 branch of read_enum_header, which
-    // previously called rmp::decode::read_u8 (reads marker+data) after
-    // the marker was already consumed, causing a double-read bug.
+    // Discriminant 255 needs a msgpack u8 marker (0xcc 0xff). This tests the
+    // Marker::U8 case of read_enum_header, which used to read the marker a
+    // second time.
     let wire_255 = vec![0xcc, 0xff];
     let v1: EnumV1 = deserialize(&wire_255).expect("should capture disc 255");
     assert!(matches!(&v1, EnumV1::Unknown { discriminant: 255, data } if data.is_empty()));

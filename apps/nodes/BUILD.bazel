@@ -1,4 +1,5 @@
-load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rust_test", "rustfmt_test")
+load("//rs-rustoks:defs.bzl", "rs_rustoks")
 
 rust_library(
     name = "nodes",
@@ -15,13 +16,29 @@ rust_library(
     ],
 )
 
+rust_test(
+    name = "fallback_test",
+    srcs = ["tests/fallback_test.rs"],
+    edition = "2024",
+    deps = [":nodes"],
+)
+
 rust_clippy(
     name = "clippy",
     testonly = True,
     deps = [":nodes"],
 )
 
+rs_rustoks(
+    name = "rustoks",
+    testonly = True,
+    deps = [":nodes"],
+)
+
 rustfmt_test(
     name = "rustfmt",
-    targets = [":nodes"],
+    targets = [
+        ":fallback_test",
+        ":nodes",
+    ],
 )

@@ -1,28 +1,14 @@
-//! Safety of deserializing what a peer sends.
+//! Tests that a length from a peer can't make the deserialiser allocate more
+//! than the peer sent.
 //!
-//! Generic `ToxDeserialize` impls in `tox-proto` read a peer-supplied
-//! length prefix and then either (a) allocate a byte buffer of that
-//! size or (b) call `Vec::with_capacity` / `HashMap::with_capacity` /
-//! etc. with the claimed length as the hint. Before this hardening,
-//! a single 5-byte msgpack header could demand a 4GB allocation,
-//! killing the process before any handler guard ran.
+//! A 5-byte msgpack header claiming 4 GB must fail on the length check, before
+//! any allocation. The tests check the error message, because without the
+//! check, the error comes from `read_exact` after the allocation.
 //!
-//! The semantic requirement is: a claim of `u32::MAX` length on a
-//! byte container — which cannot possibly be legitimate, since the
-//! body would need to be 4 GB — must be rejected by the deserialiser
-//! itself, *before* the allocator is asked for that much memory.
-//! These tests assert on the *error message*, not just `is_err()`:
-//! without the cap, the error bubbles up from `read_exact` ("failed
-//! to fill whole buffer") *after* the 4 GB allocation; with the cap,
-//! the error comes from the explicit length check before any
-//! allocation.
-//!
-//! For element containers (`Vec<T>`, `HashMap`, …) the same
-//! reasoning applies to `Vec::with_capacity(len)` — but there the
-//! allocation is an opaque hint and the only directly-testable
-//! property is that a hostile length doesn't panic, hang, or error
-//! *via* OOM. Discrimination of the cap-hint fix is manual
-//! (temporarily remove the `.min` and rerun).
+//! For element containers (`Vec<T>`, `HashMap`), the length only caps the
+//! `with_capacity` hint, so we can only check that a hostile length doesn't
+//! panic or run out of memory. To check the cap, remove the `.min` and run the
+//! tests again.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use tox_proto::MAX_MESSAGE_SIZE;
@@ -75,8 +61,8 @@ fn string_rejects_oversized_length_pre_allocation() {
     );
 }
 
-/// The reject must fire at `MAX_MESSAGE_SIZE + 1`, not at
-/// some allocator-dependent threshold.
+/// Checks that strings fail at exactly `MAX_MESSAGE_SIZE + 1` bytes, and not at
+/// a limit that depends on the allocator.
 #[test]
 fn string_reject_boundary_is_max_message_size() {
     let bytes = bytes_with_str_len(MAX_MESSAGE_SIZE as u32 + 1);
@@ -88,8 +74,8 @@ fn string_reject_boundary_is_max_message_size() {
     );
 }
 
-/// `Vec<u8>` fast path has the same shape — `read_exact(len)`
-/// after a hostile `len` prefix would allocate `len` bytes up-front.
+/// Checks that `Vec<u8>` fails before allocating, as `read_exact(len)` would
+/// allocate `len` bytes first.
 #[test]
 fn vec_u8_rejects_oversized_length_pre_allocation() {
     let bytes = bytes_with_bin_len(u32::MAX);
@@ -101,10 +87,9 @@ fn vec_u8_rejects_oversized_length_pre_allocation() {
     );
 }
 
-/// Element containers (`Vec<T>`) must not panic, hang, or
-/// emit an allocation-OOM when fed a hostile array length. This is
-/// the weaker guarantee — the `with_capacity` *hint* is capped, but
-/// the outer return path is still an error (the body is truncated).
+/// Checks that a hostile array length makes `Vec<T>` fail without a panic, hang
+/// or out-of-memory error. The `with_capacity` hint is capped, and the body is
+/// missing, so this still fails.
 #[test]
 fn vec_t_does_not_panic_on_hostile_length() {
     let bytes = bytes_with_array_len(u32::MAX);
@@ -116,7 +101,7 @@ fn vec_t_does_not_panic_on_hostile_length() {
     assert!(result.unwrap().is_err(), "truncated array must error");
 }
 
-/// `VecDeque<T>` — same shape.
+/// Same check for `VecDeque<T>`.
 #[test]
 fn vecdeque_does_not_panic_on_hostile_length() {
     let bytes = bytes_with_array_len(u32::MAX);
@@ -135,7 +120,7 @@ fn hashmap_does_not_panic_on_hostile_length() {
     assert!(result.unwrap().is_err(), "truncated HashMap must error");
 }
 
-/// `HashSet<T>` — array-like length header, same defence.
+/// Same check for `HashSet<T>`, which has an array length header.
 #[test]
 fn hashset_does_not_panic_on_hostile_length() {
     let bytes = bytes_with_array_len(u32::MAX);
@@ -185,14 +170,14 @@ fn test_skipping_a_value_neither_recurses_nor_allocates_what_it_claims() {
         nested
     );
 
-    // A length no message holds fails where the data ends.
+    // A length longer than any message must fail when the data runs out.
     let mut overlong = bytes_with_bin_len(u32::MAX);
     overlong.extend([1, 2, 3]);
     assert!(tox_proto::skip_value(&mut overlong.as_slice()).is_err());
     assert!(tox_proto::capture_value(&mut overlong.as_slice()).is_err());
 }
 
-/// Reads `bytes`, keeping the largest buffer it was asked to fill.
+/// Reader over `bytes` that records the size of the largest read.
 struct Watched<'a> {
     bytes: &'a [u8],
     largest: usize,

@@ -6,8 +6,9 @@ use crate::{
     deserialize_exact, read_enum_header, serialize, skip_value,
 };
 
-/// A value with the bytes it was read from, written back as they came, so
-/// what this version doesn't know of it is kept. Equal by value.
+/// A decoded value and the bytes it came from. We write those bytes back
+/// unchanged, which keeps the fields that this version doesn't know. Equality
+/// only compares the values.
 #[derive(Debug, Clone)]
 pub struct Kept<T> {
     value: T,
@@ -25,19 +26,20 @@ impl<T> Kept<T> {
 }
 
 impl<E: ToxSerialize> Kept<E> {
-    /// `value` in place of the variant of the `#[tox(lenient)]` enum this
-    /// holds, with the fields of it after `value`'s own as they came.
+    /// Returns a copy that holds `value` as the variant of the
+    /// `#[tox(lenient)]` enum. If the old bytes have the same variant, fields
+    /// that `value` doesn't know are kept after its own fields.
     pub fn with<T: Variant<E> + ToxSerialize>(&self, value: T) -> Result<Self> {
         let mut fields = serialize(&value)?;
         if let Some(old) = &self.bytes {
             let mut reader = old.as_slice();
-            if read_enum_header(&mut reader)? == (T::KIND as u8, 2) {
+            if read_enum_header(&mut reader)? == (T::KIND, 2) {
                 fields = carry(reader, &fields)?;
             }
         }
         let mut bytes = Vec::new();
         rmp::encode::write_array_len(&mut bytes, 2).map_err(|e| Error::Serialize(e.to_string()))?;
-        (T::KIND as u8).serialize(&mut bytes)?;
+        T::KIND.serialize(&mut bytes)?;
         bytes.extend(fields);
         Ok(Self {
             value: value.into(),
@@ -46,8 +48,9 @@ impl<E: ToxSerialize> Kept<E> {
     }
 }
 
-/// `new`, the encoding of a structure, with the fields of `old`, an
-/// encoding of it by a version that knows more of them, after its own.
+/// Returns the encoding `new` of a structure, extended with the extra fields
+/// from `old`. `old` is an encoding of the same structure by a version that
+/// knows more fields.
 pub fn carry(old: &[u8], new: &[u8]) -> Result<Vec<u8>> {
     let length = |reader: &mut &[u8]| {
         rmp::decode::read_array_len(reader).map_err(|e| Error::Deserialize(e.to_string()))

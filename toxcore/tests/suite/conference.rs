@@ -7,7 +7,7 @@ use toxcore::tox::*;
 pub fn subtest_conference(harness: &mut TestHarness) {
     println!("Running subtest_conference...");
 
-    type ConfInvite = (FriendNumber, ToxConferenceType, Vec<u8>);
+    type ConfInvite = (FriendNumber, ConferenceType, Vec<u8>);
 
     struct ConfHandler {
         invites: Arc<Mutex<Vec<ConfInvite>>>,
@@ -19,7 +19,7 @@ pub fn subtest_conference(harness: &mut TestHarness) {
         fn on_conference_invite(
             &mut self,
             friend: FriendNumber,
-            c_type: ToxConferenceType,
+            c_type: ConferenceType,
             cookie: &[u8],
         ) {
             self.invites
@@ -62,13 +62,12 @@ pub fn subtest_conference(harness: &mut TestHarness) {
     };
 
     let pk1 = harness.toxes[1].tox.public_key();
-    let f0 = harness.toxes[0].tox.lookup_friend(&pk1).unwrap();
+    let f0 = harness.toxes[0].tox.friend_by_public_key(&pk1).unwrap();
 
-    // 1. Alice creates conference
     let c0 = harness.toxes[0].tox.conference_new().unwrap();
     c0.invite(&f0).unwrap();
 
-    // 2. Wait for Bob invite
+    // Wait for the invite to reach Bob.
     let start = Instant::now();
     let mut bob_cookie: Option<Vec<u8>> = None;
     let mut bob_friend: Option<FriendNumber> = None;
@@ -86,23 +85,20 @@ pub fn subtest_conference(harness: &mut TestHarness) {
     let bob_friend = bob_friend.expect("Bob did not receive conference invite");
     let bob_cookie = bob_cookie.expect("No cookie");
 
-    // 3. Bob joins
     let bob_friend_obj = harness.toxes[1].tox.friend(bob_friend);
     let c1 = harness.toxes[1]
         .tox
         .conference_join(&bob_friend_obj, &bob_cookie)
         .unwrap();
 
-    // 4. Wait for connection (approximate by sending messages until received)
-    // There is on_conference_peer_list_changed but simplest is just to try sending
+    // Send messages until one arrives, to know that the conference is connected.
     let start = Instant::now();
     let mut received_msg = false;
 
     while Instant::now().duration_since(start) < Duration::from_secs(10) {
         harness.iterate(&mut handler);
 
-        // Alice sends message periodically
-        let _ = c0.send_message(MessageType::TOX_MESSAGE_TYPE_NORMAL, b"ConfHello");
+        let _ = c0.send_message(MessageType::Normal, b"ConfHello");
 
         let msgs = messages.lock().unwrap();
         if msgs.iter().any(|m| m == b"ConfHello") {
@@ -120,7 +116,6 @@ pub fn subtest_conference(harness: &mut TestHarness) {
         "Peer list changed event not received"
     );
 
-    // 5. Test Title Change
     println!("Testing conference title...");
     let new_title = b"Rust Conference";
     c0.set_title(new_title).unwrap();

@@ -10,7 +10,7 @@ pub fn subtest_group_av(harness: &mut TestHarness) {
     struct ConfAvHandler {
         received_audio: Arc<Mutex<bool>>,
     }
-    impl ToxAVConferenceHandler for ConfAvHandler {
+    impl ToxAvConferenceHandler for ConfAvHandler {
         fn on_conference_audio_receive_frame(
             &self,
             _conference: ConferenceNumber,
@@ -32,7 +32,7 @@ pub fn subtest_group_av(harness: &mut TestHarness) {
         fn on_conference_invite(
             &mut self,
             friend: FriendNumber,
-            _type: ToxConferenceType,
+            _type: ConferenceType,
             cookie: &[u8],
         ) {
             self.invites.lock().unwrap().push((friend, cookie.to_vec()));
@@ -45,14 +45,14 @@ pub fn subtest_group_av(harness: &mut TestHarness) {
     };
 
     let pk1 = harness.toxes[1].tox.public_key();
-    let f0 = harness.toxes[0].tox.lookup_friend(&pk1).unwrap();
+    let f0 = harness.toxes[0].tox.friend_by_public_key(&pk1).unwrap();
 
     // 2. Enable AV (Create AV Conference using legacy API)
-    // Initialize ToxAV for both (required for audio backend)
+    // Initialize ToxAv for both (required for audio backend)
     struct DummyHandler;
-    impl ToxAVHandler for DummyHandler {}
-    let _av0 = ToxAV::new(&harness.toxes[0].tox, DummyHandler).unwrap();
-    let _av1 = ToxAV::new(&harness.toxes[1].tox, DummyHandler).unwrap();
+    impl ToxAvHandler for DummyHandler {}
+    let _av0 = ToxAv::new(&harness.toxes[0].tox, DummyHandler).unwrap();
+    let _av1 = ToxAv::new(&harness.toxes[1].tox, DummyHandler).unwrap();
 
     let received_audio_bob = Arc::new(Mutex::new(false));
     let av_handler_bob = ConfAvHandler {
@@ -64,7 +64,6 @@ pub fn subtest_group_av(harness: &mut TestHarness) {
         received_audio: received_audio_alice.clone(),
     };
 
-    // Alice creates AV groupchat
     let (c0, _scope_alice) = harness.toxes[0]
         .tox
         .add_av_groupchat(&av_handler_alice)
@@ -90,18 +89,16 @@ pub fn subtest_group_av(harness: &mut TestHarness) {
     let bob_friend = bob_friend.expect("Bob did not receive conference invite");
     let bob_cookie = bob_cookie.expect("No invite cookie");
 
-    // Bob joins AV groupchat
     let bob_friend_obj = harness.toxes[1].tox.friend(bob_friend);
     let (c1, _scope_bob) = harness.toxes[1]
         .tox
         .join_av_groupchat(&bob_friend_obj, &bob_cookie, &av_handler_bob)
         .expect("Failed to join AV groupchat for Bob");
 
-    assert!(c0.av_enabled());
-    assert!(c1.av_enabled());
+    assert!(c0.groupchat_av_enabled());
+    assert!(c1.groupchat_av_enabled());
 
-    // 3. Send Audio
-    // Wait for peers to connect in the conference.
+    // Wait for the peers to connect in the conference.
     let start = Instant::now();
     let mut connected = false;
     while Instant::now().duration_since(start) < Duration::from_secs(5) {
@@ -121,7 +118,7 @@ pub fn subtest_group_av(harness: &mut TestHarness) {
     while Instant::now().duration_since(start) < Duration::from_secs(10) {
         harness.iterate(&mut invite_handler);
 
-        let _ = c0.send_audio(&pcm, 960, 1, 48000);
+        let _ = c0.group_send_audio(&pcm, AvChannels(1), AvSamplingRate(48000));
 
         if *received_audio_bob.lock().unwrap() {
             break;

@@ -13,7 +13,7 @@ fn integration_suite() {
     harness.add_tox();
     harness.add_tox();
 
-    // Connect 0-1, 0-2 and 1-2 to ensure full connectivity without LAN discovery.
+    // Connect every pair, so the test doesn't depend on LAN discovery.
     harness.connect(0, 1);
     harness.connect(0, 2);
     harness.connect(1, 2);
@@ -72,8 +72,8 @@ fn test_toxav_lifecycle() {
     opts.set_local_discovery_enabled(false);
     let tox = Tox::new(opts).expect("Failed to create Tox instance");
     struct DummyHandler;
-    impl ToxAVHandler for DummyHandler {}
-    let _av = ToxAV::new(&tox, DummyHandler).expect("Failed to create ToxAV instance");
+    impl ToxAvHandler for DummyHandler {}
+    let _av = ToxAv::new(&tox, DummyHandler).expect("Failed to create ToxAv instance");
 }
 
 #[test]
@@ -82,18 +82,12 @@ fn test_group_lifecycle() {
     opts.set_local_discovery_enabled(false);
     let tox = Tox::new(opts).expect("Failed to create Tox instance");
     let group = tox
-        .group_new(
-            ToxGroupPrivacyState::TOX_GROUP_PRIVACY_STATE_PRIVATE,
-            b"TestGroup",
-            b"PeerName",
-        )
+        .group_new(GroupPrivacyState::Private, b"TestGroup", b"PeerName")
         .expect("Failed to create group");
     group
-        .send_message(MessageType::TOX_MESSAGE_TYPE_NORMAL, b"Hello World")
+        .send_message(MessageType::Normal, b"Hello World")
         .expect("Failed to send group message");
-    group
-        .leave(Some(b"Goodbye"))
-        .expect("Failed to leave group");
+    group.leave(b"Goodbye").expect("Failed to leave group");
 }
 
 #[test]
@@ -165,40 +159,29 @@ fn run_native_tox_file_transfer(size_bytes: u64, timeout: Duration) {
     harness.wait_for_connection(0, 1);
     harness.wait_for_connection(1, 0);
 
-    // Synthetic file payload — same shape as the merkle-tox e2e blob test.
     let file_data: Vec<u8> = (0..size_bytes as usize).map(|i| (i % 251) as u8).collect();
 
     let pk1 = harness.toxes[1].tox.public_key();
-    let alice_friend = harness.toxes[0].tox.lookup_friend(&pk1).unwrap();
+    let alice_friend = harness.toxes[0].tox.friend_by_public_key(&pk1).unwrap();
 
-    // 1. Alice issues file_send for the synthetic blob.
     let _alice_file = harness.toxes[0]
         .tox
         .file_send(
             &alice_friend,
-            ToxFileKind::TOX_FILE_KIND_DATA as u32,
+            FileKind::DATA,
             size_bytes,
             None,
             format!("native_{}mb.bin", size_bytes / (1024 * 1024)).as_bytes(),
         )
         .expect("Alice file_send failed");
 
-    // We use the events-based iteration path (`tox.events()`) rather than
-    // the callback-based `tox.iterate()` because the latter has shown
-    // significant chunk-delivery latency in this isolated 2-node test
-    // setup. The events path is the same one merkle-tox-tox uses for its
-    // blob transfer e2e tests, so the comparison stays apples-to-apples.
-    //
-    // Important: each `tox.events()` call returns a `ToxEvents<'_>` whose
-    // event references borrow from the underlying ffi buffer. The buffer
-    // is freed when `ToxEvents` is dropped, so events MUST be processed
-    // in the same scope where `events()` is called — never collected into
-    // a longer-lived container or returned from a helper function.
+    // We use `tox.events()`, because chunks arrived much later with
+    // `tox.iterate()` in this 2-node test.
 
-    // 2. Wait for Bob to see the file_recv event.
+    // Wait for Bob to see the file_recv event.
     let request_deadline = Instant::now() + Duration::from_secs(5);
     let (bob_friend, bob_file) = loop {
-        // Drain alice's events too so the connection keeps progressing.
+        // Also drain Alice's events, or the connection stalls.
         let _ = harness.toxes[0].tox.events();
         let bob_events = harness.toxes[1].tox.events().expect("bob events failed");
         let mut found: Option<(FriendNumber, FileNumber)> = None;
@@ -225,25 +208,23 @@ fn run_native_tox_file_transfer(size_bytes: u64, timeout: Duration) {
         );
     };
 
-    // 3. Bob accepts (RESUME). The actual transfer starts now.
+    // Resume on Bob's side to start the transfer.
     let bob_friend_obj = harness.toxes[1].tox.friend(bob_friend);
     harness.toxes[1]
         .tox
         .file(&bob_friend_obj, bob_file)
-        .control(ToxFileControl::TOX_FILE_CONTROL_RESUME)
+        .control(FileControl::Resume)
         .unwrap();
 
     let transfer_start = Instant::now();
     let mut received_bytes: u64 = 0;
     let mut completed = false;
 
-    // 4. Drive the transfer: each iteration, poll BOTH toxes for events.
-    //    Alice's events include FileChunkRequest (we feed her chunks).
-    //    Bob's events include FileRecvChunk (we tally bytes).
+    // On each iteration, Alice gets chunk requests and Bob gets the chunks.
     while transfer_start.elapsed() < timeout {
         // Drain alice's events: handle any pending chunk requests.
         // Each iteration of this inner block processes one tox.events()
-        // call and lets the ToxEvents drop at the closing brace, freeing
+        // call and lets the Events drop at the closing brace, freeing
         // the buffer before we move on.
         {
             let alice_events = harness.toxes[0].tox.events().expect("alice events failed");
@@ -267,7 +248,7 @@ fn run_native_tox_file_transfer(size_bytes: u64, timeout: Duration) {
             }
         }
 
-        // Drain bob's events: tally received chunks, watch for EOF.
+        // Count the bytes that Bob receives. An empty chunk ends the file.
         {
             let bob_events = harness.toxes[1].tox.events().expect("bob events failed");
             for ev in &bob_events {

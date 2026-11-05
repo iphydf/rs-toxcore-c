@@ -1,6 +1,5 @@
-//! Facts: what Tox says about the account, its friends, its chats and the
-//! people in them, as values of subjects. A wish is a fact a device wants to
-//! be true.
+//! Facts from Tox about the account, friends, chats and chat peers. Each fact
+//! is a value of a subject. A wish is a fact that a device wants to be true.
 
 use std::collections::HashMap;
 
@@ -83,16 +82,16 @@ pub enum VoiceState {
     },
 }
 
-/// A friend's call, as the home device has it.
+/// State of a friend call on the home device.
 #[derive(Debug, Clone, PartialEq, Eq, ToxProto)]
 #[repr(u8)]
 pub enum CallState {
     None = 0,
-    /// Ringing at the home device, for a device to answer.
+    /// Ringing on the home device. A device can answer it.
     Ringing {
         video: bool,
     } = 1,
-    /// Going on, through one of the account's devices.
+    /// In progress through one of the account devices.
     Answered = 2,
     #[tox(catch_all)]
     Unknown {
@@ -101,8 +100,8 @@ pub enum CallState {
     },
 }
 
-/// Each variant's discriminant is its kind on the wire; a subject has at most
-/// one value of each kind.
+/// Variant discriminants are the kinds on the wire. A subject has at most one
+/// value of each kind.
 #[derive(Debug, Clone, PartialEq, Eq, ToxProto)]
 #[repr(u8)]
 pub enum Value {
@@ -120,14 +119,14 @@ pub enum Value {
     TopicLock(bool) = 10,
     VoiceState(VoiceState) = 11,
     Joined(bool) = 12,
-    /// Our name in a chat, where it has its own.
+    /// Our name in a chat, if we set one there.
     SelfName(String) = 13,
     Present(bool) = 14,
     Address(Vec<u8>) = 15,
     Call(CallState) = 16,
-    /// The home device connects devices to the account's calls.
+    /// True if the home device connects devices to the account calls.
     CallRelay(bool) = 17,
-    /// Our key in a group, which is its own.
+    /// Our public key in a group. It differs from our Tox key.
     SelfKey(PublicKey) = 18,
     /// None for no avatar.
     Avatar(Option<BlobId>) = 19,
@@ -139,7 +138,7 @@ pub enum Value {
     },
 }
 
-/// Facts are kept as events where they change seldom enough to be history;
+/// Facts are kept as events when they change seldom enough to be history;
 /// the rest are live, sent only within a session.
 pub fn is_kept(subject: &Subject, value: &Value) -> bool {
     !matches!(
@@ -157,8 +156,8 @@ pub fn is_kept(subject: &Subject, value: &Value) -> bool {
     )
 }
 
-/// Whether a device may wish for `value`: the home device can make Tox
-/// match it.
+/// Returns true if a device may wish for `value`, i.e. the home device can make
+/// Tox match it.
 pub fn is_wishable(subject: &Subject, value: &Value) -> bool {
     match subject {
         Subject::Account => matches!(
@@ -183,11 +182,11 @@ pub fn is_wishable(subject: &Subject, value: &Value) -> bool {
             chat: ChatId::Group(_),
             ..
         } => matches!(value, Value::Role(_) | Value::Present(false)),
-        _ => false,
+        Subject::Friend(_) | Subject::Peer { .. } => false,
     }
 }
 
-/// What each subject has, of each kind of value.
+/// Values of each subject. A subject has at most one value per kind.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts(HashMap<Subject, Vec<Value>>);
 
@@ -196,7 +195,7 @@ impl Facts {
         self.0.get(subject).map_or(&[], Vec::as_slice)
     }
 
-    /// The first of a subject's values `pick` takes.
+    /// Returns the first value of `subject` that `pick` takes.
     pub fn find<'a, T>(
         &'a self,
         subject: &Subject,
@@ -208,7 +207,26 @@ impl Facts {
     pub fn name(&self, subject: &Subject) -> Option<&str> {
         self.find(subject, |value| match value {
             Value::Name(name) => Some(name.as_str()),
-            _ => None,
+            Value::StatusMessage(_)
+            | Value::Status(_)
+            | Value::Connection(_)
+            | Value::Typing(_)
+            | Value::Topic(_)
+            | Value::Role(_)
+            | Value::Privacy(_)
+            | Value::PeerLimit(_)
+            | Value::Password(_)
+            | Value::TopicLock(_)
+            | Value::VoiceState(_)
+            | Value::Joined(_)
+            | Value::SelfName(_)
+            | Value::Present(_)
+            | Value::Address(_)
+            | Value::Call(_)
+            | Value::CallRelay(_)
+            | Value::SelfKey(_)
+            | Value::Avatar(_)
+            | Value::Unknown { .. } => None,
         })
     }
 
@@ -222,7 +240,7 @@ impl Facts {
             .flat_map(|(subject, values)| values.iter().map(move |value| (subject, value)))
     }
 
-    /// Whether it changed anything.
+    /// Sets a value. Returns true if it changed anything.
     pub fn set(&mut self, subject: Subject, value: Value) -> bool {
         let values = self.0.entry(subject).or_default();
         match values.iter_mut().find(|v| v.kind() == value.kind()) {
@@ -238,7 +256,7 @@ impl Facts {
         }
     }
 
-    /// Takes in live facts: `Present(false)` drops a subject.
+    /// Updates live facts. `Present(false)` drops a subject.
     pub fn update(&mut self, facts: impl IntoIterator<Item = (Subject, Value)>) {
         for (subject, value) in facts {
             if value == Value::Present(false) {
@@ -249,7 +267,7 @@ impl Facts {
         }
     }
 
-    /// What tells a device that knows `self` what's in `now`.
+    /// Returns what tells a device that knows `self` what's in `now`.
     pub fn changes(&self, now: &Facts) -> Vec<(Subject, Value)> {
         let mut changes: Vec<(Subject, Value)> = now
             .iter()

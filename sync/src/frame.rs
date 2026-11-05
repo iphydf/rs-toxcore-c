@@ -40,7 +40,7 @@ pub struct Reassembler {
 }
 
 impl Reassembler {
-    /// Returns the message once its final frame has arrived.
+    /// Adds a packet. Returns the message once the final frame arrived.
     pub fn push(&mut self, packet: &[u8]) -> Result<Option<Vec<u8>>, FrameError> {
         let [PACKET_ID, flags, payload @ ..] = packet else {
             return Err(FrameError::Malformed);

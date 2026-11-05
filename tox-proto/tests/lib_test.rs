@@ -329,6 +329,6 @@ fn test_wrapper_and_wide_types_round_trip() {
 
 #[test]
 fn test_an_option_of_more_than_one_item_is_an_error() {
-    // [1, 2], which is neither None ([]) nor Some ([x]).
+    // [1, 2] is neither None ([]) nor Some ([x]).
     assert!(deserialize::<Option<u32>>(&[0x92, 0x01, 0x02]).is_err());
 }

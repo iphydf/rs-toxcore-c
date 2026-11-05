@@ -1,7 +1,7 @@
-//! Runs the cases in `sync/conformance`, which bTox runs too, so every
-//! implementation encodes, decodes and syncs the same way. With `BLESS=1`, it
-//! writes what this one computes into them instead. README.md there describes
-//! them.
+//! Runs the cases in `sync/conformance`, which other implementations run too,
+//! so every implementation encodes, decodes and syncs the same way. With
+//! `BLESS=1`, this writes its own results into the cases instead. README.md
+//! there describes the cases.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -149,12 +149,12 @@ fn inline(j: &J) -> String {
     }
 }
 
-/// The most columns a line takes, as prettier formats JSON.
+/// Line width of prettier for JSON.
 const PRINT_WIDTH: usize = 80;
 
-/// Formats JSON as prettier does, so that restyled leaves blessed files as
-/// they are: sorted keys, and each value on one line where it fits, with the
-/// text before it on the line (`column`) and any comma after it.
+/// We print JSON like prettier, so restyled doesn't change blessed files. Keys
+/// are sorted. Values go on one line if the line fits, counting `column` and
+/// any comma.
 fn pretty(out: &mut String, j: &J, indent: usize, column: usize, comma: bool) {
     let line = inline(j);
     let pad = |n| " ".repeat(n);
@@ -331,7 +331,8 @@ fn subject_json(subject: &Subject) -> J {
     }
 }
 
-/// Names of Tox's values, in the order Tox numbers them.
+/// Looks up a Tox value by name. `names` lists the names in the order that Tox
+/// numbers the values.
 fn named<T>(names: &[&str], values: Vec<T>, j: &J) -> T {
     let name = j.as_str().expect("name");
     let index = names.iter().position(|n| *n == name).expect(name);
@@ -361,11 +362,7 @@ fn value(j: &J) -> Value {
         )),
         "typing" => Value::Typing(flag(v)),
         "topic" => Value::Topic(text(v)),
-        "role" => Value::Role(named(
-            &ROLES,
-            vec![Role::Founder, Role::Moderator, Role::User, Role::Observer],
-            v,
-        )),
+        "role" => Value::Role(role(v)),
         "privacy" => Value::Privacy(named(
             &PRIVACIES,
             vec![Privacy::Public, Privacy::Private],
@@ -402,8 +399,26 @@ fn value(j: &J) -> Value {
     }
 }
 
-/// A value of a known kind but an unknown one of Tox's is unknown as a
-/// whole, as it shows nothing.
+fn role(j: &J) -> Role {
+    named(
+        &ROLES,
+        vec![Role::Founder, Role::Moderator, Role::User, Role::Observer],
+        j,
+    )
+}
+
+fn role_json(role: &Role) -> Option<J> {
+    match role {
+        Role::Founder => Some(json!("founder")),
+        Role::Moderator => Some(json!("moderator")),
+        Role::User => Some(json!("user")),
+        Role::Observer => Some(json!("observer")),
+        Role::Unknown { .. } => None,
+    }
+}
+
+/// A value of a known kind with an unknown Tox value is unknown as a whole,
+/// because it shows nothing.
 fn value_json(value: &Value) -> J {
     let unknown = json!({"unknown": value.kind()});
     match value {
@@ -423,13 +438,7 @@ fn value_json(value: &Value) -> J {
         },
         Value::Typing(v) => json!({"typing": v}),
         Value::Topic(v) => json!({"topic": v}),
-        Value::Role(v) => match v {
-            Role::Founder => json!({"role": "founder"}),
-            Role::Moderator => json!({"role": "moderator"}),
-            Role::User => json!({"role": "user"}),
-            Role::Observer => json!({"role": "observer"}),
-            Role::Unknown { .. } => unknown,
-        },
+        Value::Role(v) => role_json(v).map_or(unknown, |r| json!({"role": r})),
         Value::Privacy(v) => match v {
             Privacy::Public => json!({"privacy": "public"}),
             Privacy::Private => json!({"privacy": "private"}),
@@ -514,16 +523,16 @@ fn setting_json(setting: &Setting) -> J {
 
 fn message_kind(j: &J) -> MessageType {
     match j.as_str() {
-        Some("normal") => MessageType::TOX_MESSAGE_TYPE_NORMAL,
-        Some("action") => MessageType::TOX_MESSAGE_TYPE_ACTION,
+        Some("normal") => MessageType::Normal,
+        Some("action") => MessageType::Action,
         _ => panic!("not a message kind: {j}"),
     }
 }
 
 fn message_kind_json(kind: &MessageType) -> J {
     json!(match kind {
-        MessageType::TOX_MESSAGE_TYPE_NORMAL => "normal",
-        MessageType::TOX_MESSAGE_TYPE_ACTION => "action",
+        MessageType::Normal => "normal",
+        MessageType::Action => "action",
     })
 }
 
@@ -637,12 +646,79 @@ fn content(j: &J) -> Content {
             scope: scope(&c["scope"]),
             kind: uint(&c["kind"]).try_into().unwrap(),
         },
+        "received_privately" => Content::ReceivedPrivately {
+            from: pk(&c["from"]),
+            sender: text(&c["sender"]),
+            message: bytes(&c["message"]),
+            kind: message_kind(&c["kind"]),
+        },
+        "send_privately" => Content::SendPrivately {
+            to: pk(&c["to"]),
+            sender: text(&c["sender"]),
+            message: bytes(&c["message"]),
+            kind: message_kind(&c["kind"]),
+        },
+        "peer_joined" => Content::PeerJoined {
+            peer: pk(&c["peer"]),
+            name: text(&c["name"]),
+        },
+        "peer_left" => Content::PeerLeft {
+            peer: pk(&c["peer"]),
+            name: text(&c["name"]),
+        },
+        "peer_renamed" => Content::PeerRenamed {
+            peer: pk(&c["peer"]),
+            old: text(&c["old"]),
+            name: text(&c["name"]),
+        },
+        "topic_set" => Content::TopicSet {
+            by: opt(&c["by"], pk),
+            name: text(&c["name"]),
+            topic: text(&c["topic"]),
+        },
+        "title_set" => Content::TitleSet {
+            by: opt(&c["by"], pk),
+            name: text(&c["name"]),
+            title: text(&c["title"]),
+        },
+        "moderated" => Content::Moderated {
+            by: opt(&c["by"], pk),
+            name: text(&c["name"]),
+            peer: opt(&c["peer"], pk),
+            peer_name: text(&c["peer_name"]),
+            role: opt(&c["role"], role),
+        },
+        "device" => Content::Device {
+            pk: pk(&c["pk"]),
+            name: text(&c["name"]),
+        },
+        "device_gone" => Content::DeviceGone { pk: pk(&c["pk"]) },
+        "new_chat" => Content::NewChat {
+            kind: chat_kind(&c["kind"]),
+            name: text(&c["name"]),
+            privacy: named(
+                &PRIVACIES,
+                vec![Privacy::Public, Privacy::Private],
+                &c["privacy"],
+            ),
+        },
+        "join_chat" => Content::JoinChat {
+            chat_id: GroupChatId(b32(&c["chat_id"])),
+            password: opt(&c["password"], text),
+        },
+        "invite_to_chat" => Content::InviteToChat {
+            chat: chat(&c["chat"]),
+            friend: pk(&c["friend"]),
+        },
+        "chat_joined" => Content::ChatJoined {
+            intent: id(&c["intent"]),
+            chat: opt(&c["chat"], chat),
+        },
         other => panic!("not content: {other}"),
     }
 }
 
-/// An invite to a chat of a kind this version doesn't know shows nothing,
-/// as content it doesn't know.
+/// Invites to chats of unknown kinds show nothing, like unknown content.
 fn content_json(content: &Content) -> J {
     let blob = |b: &Option<BlobId>| b.map(|b| hex(&b.0));
     match content {
@@ -792,6 +868,92 @@ fn content_json(content: &Content) -> J {
             "scope": scope_json(scope),
             "kind": kind,
         }}),
+        Content::PeerJoined { peer, name } => {
+            json!({"peer_joined": {"peer": hex(&peer.0), "name": name}})
+        }
+        Content::PeerLeft { peer, name } => {
+            json!({"peer_left": {"peer": hex(&peer.0), "name": name}})
+        }
+        Content::PeerRenamed { peer, old, name } => {
+            json!({"peer_renamed": {"peer": hex(&peer.0), "old": old, "name": name}})
+        }
+        Content::TopicSet { by, name, topic } => json!({"topic_set": {
+            "by": by.map(|k| hex(&k.0)),
+            "name": name,
+            "topic": topic,
+        }}),
+        Content::TitleSet { by, name, title } => json!({"title_set": {
+            "by": by.map(|k| hex(&k.0)),
+            "name": name,
+            "title": title,
+        }}),
+        // Unknown roles show nothing.
+        Content::Moderated {
+            role: Some(Role::Unknown { .. }),
+            ..
+        } => json!({"unknown": 17}),
+        Content::Moderated {
+            by,
+            name,
+            peer,
+            peer_name,
+            role,
+        } => json!({"moderated": {
+            "by": by.map(|k| hex(&k.0)),
+            "name": name,
+            "peer": peer.map(|k| hex(&k.0)),
+            "peer_name": peer_name,
+            "role": role.as_ref().and_then(role_json),
+        }}),
+        Content::ReceivedPrivately {
+            from,
+            sender,
+            message,
+            kind,
+        } => json!({"received_privately": {
+            "from": hex(&from.0),
+            "sender": sender,
+            "message": hex(message),
+            "kind": message_kind_json(kind),
+        }}),
+        Content::SendPrivately {
+            to,
+            sender,
+            message,
+            kind,
+        } => json!({"send_privately": {
+            "to": hex(&to.0),
+            "sender": sender,
+            "message": hex(message),
+            "kind": message_kind_json(kind),
+        }}),
+        Content::Device { pk, name } => json!({"device": {"pk": hex(&pk.0), "name": name}}),
+        Content::DeviceGone { pk } => json!({"device_gone": {"pk": hex(&pk.0)}}),
+        // With an unknown kind or privacy, this creates no chat.
+        Content::NewChat {
+            kind,
+            name,
+            privacy,
+        } => match (chat_kind_json(kind), privacy) {
+            (Some(kind), Privacy::Public | Privacy::Private) => json!({"new_chat": {
+                "kind": kind,
+                "name": name,
+                "privacy": if *privacy == Privacy::Public { "public" } else { "private" },
+            }}),
+            _ => json!({"unknown": 79}),
+        },
+        Content::JoinChat { chat_id, password } => json!({"join_chat": {
+            "chat_id": hex(&chat_id.0),
+            "password": password,
+        }}),
+        Content::InviteToChat { chat, friend } => json!({"invite_to_chat": {
+            "chat": chat_json(chat),
+            "friend": hex(&friend.0),
+        }}),
+        Content::ChatJoined { intent, chat } => json!({"chat_joined": {
+            "intent": hex(&intent.0),
+            "chat": chat.as_ref().map(chat_json),
+        }}),
         Content::Unknown { discriminant, .. } => json!({"unknown": discriminant}),
     }
 }
@@ -818,7 +980,8 @@ fn event_json(event: &Event) -> J {
     })
 }
 
-/// `Features` keeps its bits to itself, so they go through their encoding.
+/// Makes `Features` from bits through the encoding, because the bits are
+/// private.
 fn features(bits: u64) -> Features {
     tox_proto::deserialize_exact(&tox_proto::serialize(&bits).unwrap()).unwrap()
 }
@@ -876,8 +1039,8 @@ fn message(j: &J) -> SessionMessage {
     }
 }
 
-/// Null for a message this version doesn't act on: of a kind it doesn't
-/// know, or a call action it doesn't.
+/// Null for messages that this version ignores: unknown kinds, and unknown call
+/// actions.
 fn message_json(message: &SessionMessage) -> J {
     match message {
         SessionMessage::Hello { version, features } => {
@@ -923,8 +1086,8 @@ fn message_json(message: &SessionMessage) -> J {
     }
 }
 
-/// Replies, whose order says nothing, as the lists in them whose order says
-/// nothing: all but events, which come in the order asked for.
+/// Puts replies in a normal order. The order of replies and of the lists in
+/// them means nothing, except for events: they come in the order asked for.
 fn replies_json(messages: &[SessionMessage]) -> J {
     let normal = |mut j: J| {
         match variant(&j.clone()) {
@@ -1022,6 +1185,20 @@ fn state_json(state: &AccountState) -> J {
         "read": sorted(read),
         "settings": sorted(settings),
         "invites": sorted(invites),
+        "devices": sorted(
+            state
+                .devices
+                .iter()
+                .map(|(pk, name)| json!({"pk": hex(&pk.0), "name": name}))
+                .collect()
+        ),
+        "chats_joined": sorted(
+            state
+                .chats_joined
+                .iter()
+                .map(|(intent, chat)| json!({"intent": hex(&intent.0), "chat": chat.as_ref().map(chat_json)}))
+                .collect()
+        ),
     })
 }
 
@@ -1038,14 +1215,14 @@ fn counts_json(store: &EventStore) -> J {
     )
 }
 
-// Labels, which name what the behaviour cases are made of.
+// Labels, which name the parts of behaviour cases.
 
-/// `%key`, `&chat` and `$graph` from a file's tables, and `@event` and
-/// `#event`, its ID and bytes, from a case's events.
+/// `%key`, `&chat` and `$graph` from the tables of a file, and `@event` and
+/// `#event` (ID and bytes) from the events of a case.
 #[derive(Clone, Default)]
 struct Labels {
     values: HashMap<String, J>,
-    // The first label of each value, to write it back as.
+    // First label of each value, for writing the value back as a label.
     names: HashMap<String, String>,
 }
 
@@ -1117,8 +1294,7 @@ impl Labels {
     }
 }
 
-/// A case's events, by label, in the order they're listed; chains are
-/// groups of events.
+/// Events of a case by label, in listed order. Chains are groups of events.
 struct Pool {
     events: Vec<(String, Vec<u8>)>,
     chains: HashMap<String, Vec<String>>,
@@ -1433,12 +1609,13 @@ fn session_cases(run: &mut Run, file: &mut J) {
         let device = pk(&labels.resolve(&case["device"]));
         let home_key = pk(&labels.resolve(&case["home"]));
         let mut home = pool.store(&case["home_store"]);
-        let mut replica = Replica::new(device, &home_key, EventStore::default());
+        let mut store = EventStore::default();
+        let mut replica = Replica::new(device, &home_key);
         for step in case["steps"].as_array_mut().unwrap() {
             let (action, spec) = variant_of_step(step);
             match action.as_str() {
                 "receive" => {
-                    let replies = replica.received(message(&labels.resolve(&spec)));
+                    let replies = replica.received(&mut store, message(&labels.resolve(&spec)));
                     run.expect(&labels, &name, step, "replies", replies_json(&replies));
                 }
                 "offline" => replica.offline(),
@@ -1452,11 +1629,12 @@ fn session_cases(run: &mut Run, file: &mut J) {
                 "author" => {
                     let spec = labels.resolve(&spec);
                     let (new, push) = replica.author(
+                        &mut store,
                         GraphId(b32(&spec["graph"])),
                         spec["time"].as_i64().unwrap(),
                         content(&spec["content"]),
                     );
-                    let bytes = replica.store().bytes(&new).unwrap().to_vec();
+                    let bytes = store.bytes(&new).unwrap().to_vec();
                     labels.add_event(&text(&spec["label"]), &bytes);
                     for message in &push {
                         if let SessionMessage::Events(events) = message {
@@ -1465,7 +1643,7 @@ fn session_cases(run: &mut Run, file: &mut J) {
                             }
                         }
                     }
-                    let authored = event_json(replica.store().get(&new).unwrap());
+                    let authored = event_json(store.get(&new).unwrap());
                     run.expect(&labels, &name, step, "event", authored);
                     run.expect(&labels, &name, step, "push", replies_json(&push));
                 }
@@ -1474,16 +1652,10 @@ fn session_cases(run: &mut Run, file: &mut J) {
                         Some("session") => vec![Replica::hello(), session::summary(&home)],
                         _ => list(&labels.resolve(&spec), message),
                     };
-                    if !converse(&mut home, &mut replica, start) {
+                    if !converse(&mut home, &mut store, &mut replica, start) {
                         run.failures.push(format!("{name}: the session never ends"));
                     }
-                    run.expect(
-                        &labels,
-                        &name,
-                        step,
-                        "replica",
-                        counts_json(replica.store()),
-                    );
+                    run.expect(&labels, &name, step, "replica", counts_json(&store));
                     run.expect(&labels, &name, step, "home", counts_json(&home));
                 }
                 other => panic!("not a step: {other}"),
@@ -1492,7 +1664,7 @@ fn session_cases(run: &mut Run, file: &mut J) {
     }
 }
 
-/// The step's action, the key that isn't one of its results.
+/// Returns the action of a step: the key that isn't a result.
 fn variant_of_step(step: &J) -> (String, J) {
     const RESULTS: [&str; 5] = ["replies", "event", "push", "replica", "home"];
     let map: &Map<String, J> = step.as_object().unwrap();
@@ -1503,10 +1675,15 @@ fn variant_of_step(step: &J) -> (String, J) {
     (action.clone(), spec.clone())
 }
 
-/// Runs a session between a home's store and a replica until neither has
-/// anything left to say. The home answers from its store, History too, and
-/// takes the events it's sent. False if it doesn't end.
-fn converse(home: &mut EventStore, replica: &mut Replica, start: Vec<SessionMessage>) -> bool {
+/// Runs a session between a home store and a replica until neither has anything
+/// to say. The home answers from its store (also History) and takes the events
+/// it gets. Returns false if the session doesn't end.
+fn converse(
+    home: &mut EventStore,
+    store: &mut EventStore,
+    replica: &mut Replica,
+    start: Vec<SessionMessage>,
+) -> bool {
     let mut to_replica = start;
     for _ in 0..MAX_ROUNDS {
         if to_replica.is_empty() {
@@ -1514,7 +1691,7 @@ fn converse(home: &mut EventStore, replica: &mut Replica, start: Vec<SessionMess
         }
         let to_home: Vec<SessionMessage> = to_replica
             .into_iter()
-            .flat_map(|message| replica.received(message))
+            .flat_map(|message| replica.received(store, message))
             .collect();
         to_replica = to_home
             .into_iter()
