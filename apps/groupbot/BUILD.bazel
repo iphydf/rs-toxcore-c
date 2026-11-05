@@ -1,10 +1,10 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy", "rustfmt_test")
+load("//rs-rustoks:defs.bzl", "rs_rustoks")
 
 rust_binary(
     name = "groupbot",
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
-    rustc_flags = ["-Clink-arg=-fuse-ld=bfd"],
     deps = [
         "//rs-toxcore-c:toxcore",
         "//rs-toxcore-c/apps/nodes",
@@ -21,6 +21,14 @@ rust_binary(
 
 rust_clippy(
     name = "clippy",
+    testonly = True,
+    deps = [
+        ":groupbot",
+    ],
+)
+
+rs_rustoks(
+    name = "rustoks",
     testonly = True,
     deps = [
         ":groupbot",

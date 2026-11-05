@@ -1,5 +1,5 @@
-//! What only this implementation does; sync/conformance holds what every
-//! one does.
+//! Tests of behaviour that only this implementation has. sync/conformance has
+//! the tests for every implementation.
 
 use std::fs;
 use std::io::Write;
@@ -14,7 +14,7 @@ use tox_sync::store::{EVENTS_FILE, EventStore, append_log, read_log};
 use toxcore::tox::FriendNumber;
 use toxcore::types::{GroupChatId, PublicKey};
 
-// Hello{version: 1, features: 1} as one packet.
+// `Hello{version: 1, features: 1}` as one packet.
 const HELLO_PACKET: [u8; 7] = [0xb0, 0x03, 0x92, 0x00, 0x92, 0x01, 0x01];
 
 const ALICE: PublicKey = PublicKey([1u8; 32]);
@@ -102,8 +102,9 @@ fn test_live_facts_follow_changes() {
 
 #[test]
 fn test_replica_keeps_live_facts() {
-    let mut replica = Replica::new(DEVICE, &ALICE, EventStore::default());
-    replica.received(SessionMessage::hello(Features::ACCOUNT_SYNC));
+    let mut store = EventStore::default();
+    let mut replica = Replica::new(DEVICE, &ALICE);
+    replica.received(&mut store, SessionMessage::hello(Features::ACCOUNT_SYNC));
     for (facts, all) in [
         (vec![(Subject::Friend(ALICE), Value::Typing(true))], true),
         (vec![(Subject::Friend(BOB), Value::Typing(true))], true),
@@ -112,7 +113,7 @@ fn test_replica_keeps_live_facts() {
             false,
         ),
     ] {
-        replica.received(SessionMessage::Facts { facts, all });
+        replica.received(&mut store, SessionMessage::Facts { facts, all });
     }
     assert!(replica.live().of(&Subject::Friend(ALICE)).is_empty());
     assert_eq!(
@@ -172,7 +173,7 @@ fn test_pairing_codes_work_once_and_expire() {
 
 #[test]
 fn test_a_message_this_version_doesnt_know_is_skipped_however_deep() {
-    // As any friend can send: an unknown tag, its payload nested 100,000 deep.
+    // Friends can send unknown tags with 100,000 levels of nesting.
     let mut bytes = vec![0x92, 0x63];
     bytes.extend(std::iter::repeat_n(0x91u8, 100_000));
     bytes.push(0x00);

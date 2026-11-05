@@ -29,7 +29,7 @@ pub struct EventStore {
     events: HashMap<EventId, Stored>,
     graphs: HashMap<GraphId, Vec<EventId>>,
     heads: HashMap<GraphId, Vec<EventId>>,
-    // Per graph, the events its events have as parents.
+    // Parent event IDs of the events in each graph.
     referenced: HashMap<GraphId, HashSet<EventId>>,
 }
 
@@ -47,9 +47,9 @@ impl EventStore {
         Ok(id)
     }
 
-    /// An event's rank is one more than its highest parent's. Only the
-    /// parents here can be checked: the others may come later, as history is
-    /// paged in newest first.
+    /// Checks that the rank of an event is one more than the highest parent
+    /// rank. Only parents that are here can be checked. Others may come later,
+    /// because history is paged in newest first.
     fn check_rank(&self, event: &Event) -> Result<(), DecodeError> {
         let known: Vec<u64> = event
             .parents
@@ -126,6 +126,13 @@ impl EventStore {
         self.events.get(id).map(|stored| stored.bytes.as_slice())
     }
 
+    #[cfg_attr(
+        tokstyle,
+        expect(
+            tokstyle::peer_panic,
+            reason = "only IDs `graphs` lists, or `get` found, are looked up, and events stay"
+        )
+    )]
     fn event(&self, id: &EventId) -> &Event {
         &self.events[id].event
     }
@@ -140,7 +147,7 @@ impl EventStore {
             .map(|(graph, heads)| (graph, heads.as_slice()))
     }
 
-    /// Parents of the graph's events that aren't here.
+    /// Returns the parents of events in `graph` that aren't here.
     pub fn missing(&self, graph: &GraphId) -> HashSet<EventId> {
         self.graphs
             .get(graph)
@@ -152,8 +159,8 @@ impl EventStore {
             .collect()
     }
 
-    /// The graph's events whose parents aren't all here: where its history
-    /// stops here, or has a gap.
+    /// Returns the events in `graph` with parents that aren't all here. History
+    /// stops at these events, or has a gap there.
     pub fn frontier(&self, graph: &GraphId) -> Vec<(EventId, &Event)> {
         self.graphs
             .get(graph)
@@ -164,7 +171,8 @@ impl EventStore {
             .collect()
     }
 
-    /// Up to `limit` ancestors of `events`, newest (highest rank) first.
+    /// Returns up to `limit` ancestors of `events`, newest (highest rank)
+    /// first.
     pub fn ancestors(&self, events: &[EventId], limit: usize) -> Vec<EventId> {
         let mut queue: BinaryHeap<(u64, EventId)> = BinaryHeap::new();
         let mut seen = HashSet::new();
@@ -199,9 +207,9 @@ impl EventStore {
         ids.into_iter().map(|id| (*id, self.event(id))).collect()
     }
 
-    /// In display order: by rank, then effective time, then ID. An event's
-    /// effective time is never before its parents', so a fast clock can't move
-    /// it back in history.
+    /// Returns the events of `graph` in display order: by rank, then effective
+    /// time, then ID. The effective time of an event is never before the times
+    /// of its parents, so a fast clock can't move it back in history.
     pub fn graph(&self, graph: &GraphId) -> Vec<(EventId, &Event)> {
         let mut events: Vec<_> = self
             .graphs
@@ -221,14 +229,22 @@ impl EventStore {
                 .fold(event.time, i64::max);
             effective.insert(*id, time);
         }
-        events.sort_by_key(|(id, event)| (event.rank, effective[id], *id));
+        #[cfg_attr(
+            tokstyle,
+            expect(
+                tokstyle::peer_panic,
+                reason = "every event got its effective time above"
+            )
+        )]
+        let order = |(id, event): &(EventId, &Event)| (event.rank, effective[id], *id);
+        events.sort_by_key(order);
         events
     }
 }
 
-/// Reads the log's records. A crash can leave half a record at the end; it's
-/// cut off, so later records don't follow it. Anything else that doesn't fit
-/// is an error, not something to repair by dropping data.
+/// Reads the records of the log. A crash can leave half a record at the end,
+/// which we cut off, so that later records don't follow it. Anything else that
+/// doesn't fit is an error: we don't repair it by dropping data.
 pub fn read_log(path: &Path) -> io::Result<Vec<Vec<u8>>> {
     let mut data = Vec::new();
     match File::open(path) {
@@ -238,8 +254,11 @@ pub fn read_log(path: &Path) -> io::Result<Vec<Vec<u8>>> {
     };
     let mut records = Vec::new();
     let mut pos = 0;
-    while let Some(length) = data.get(pos..pos + LENGTH) {
-        let length = u32::from_be_bytes(length.try_into().unwrap()) as usize;
+    while let Some(length) = data
+        .get(pos..pos + LENGTH)
+        .and_then(|bytes| <[u8; LENGTH]>::try_from(bytes).ok())
+    {
+        let length = u32::from_be_bytes(length) as usize;
         if length > MAX_EVENT {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -261,14 +280,26 @@ pub fn read_log(path: &Path) -> io::Result<Vec<Vec<u8>>> {
     Ok(records)
 }
 
-/// Appends `records`, which are on disk once it returns.
+/// Appends `records` and syncs them to disk before returning. A failed append
+/// (e.g. on a full disk) leaves the log as it was, because half a record would
+/// misplace every record after it.
 pub fn append_log(path: &Path, records: &[Vec<u8>]) -> io::Result<()> {
     let mut data = Vec::new();
     for record in records {
-        data.extend((record.len() as u32).to_be_bytes());
+        let length = u32::try_from(record.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a record over 4 GiB"))?;
+        data.extend(length.to_be_bytes());
         data.extend(record);
     }
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    file.write_all(&data)?;
-    file.sync_data()
+    let end = file.metadata()?.len();
+    let written = file.write_all(&data).and_then(|()| file.sync_data());
+    if written.is_err() {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the write's error is the one to return"
+        )]
+        let _ = file.set_len(end);
+    }
+    written
 }

@@ -1,6 +1,7 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rust_test", "rustfmt_test")
 load("@rules_rust_bindgen//:defs.bzl", "rust_bindgen")
+load("//rs-rustoks:defs.bzl", "rs_rustoks")
 
 cc_library(
     name = "tox_wrapper",
@@ -78,6 +79,12 @@ rust_test(
     ],
 )
 
+filegroup(
+    name = "sync_conformance",
+    srcs = glob(["sync/conformance/*.json"]),
+    visibility = ["//rs-toxcore-c:__subpackages__"],
+)
+
 rust_test(
     name = "tox_sync_conformance_test",
     srcs = ["sync/tests/conformance_test.rs"],
@@ -97,12 +104,24 @@ rust_test(
     args = ["--nocapture"],
     crate_root = "toxcore/tests/integration_test.rs",
     edition = "2024",
-    rustc_flags = ["-Clink-arg=-fuse-ld=bfd"],
     deps = [":toxcore"],
 )
 
 rust_clippy(
     name = "clippy",
+    testonly = True,
+    deps = [
+        ":tox_sync",
+        ":tox_sync_conformance_test",
+        ":tox_sync_test",
+        ":tox_sys",
+        ":toxcore",
+        ":toxcore_test",
+    ],
+)
+
+rs_rustoks(
+    name = "rustoks",
     testonly = True,
     deps = [
         ":tox_sync",

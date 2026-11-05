@@ -1,10 +1,10 @@
 load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_proc_macro", "rustfmt_test")
+load("//rs-rustoks:defs.bzl", "rs_rustoks")
 
 rust_proc_macro(
     name = "tox-proto-derive",
     srcs = glob(["src/*.rs"]),
     edition = "2024",
-    rustc_flags = ["-Clink-arg=-fuse-ld=bfd"],
     visibility = ["//visibility:public"],
     deps = [
         "@crates//:proc-macro2",
@@ -15,6 +15,12 @@ rust_proc_macro(
 
 rust_clippy(
     name = "clippy",
+    testonly = True,
+    deps = [":tox-proto-derive"],
+)
+
+rs_rustoks(
+    name = "rustoks",
     testonly = True,
     deps = [":tox-proto-derive"],
 )

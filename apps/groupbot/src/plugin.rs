@@ -1,10 +1,9 @@
 use std::error::Error;
-use toxcore::tox::Tox;
 use toxcore::tox::events::Event;
-use toxcore::types::{ConferenceNumber, FriendNumber, GroupNumber, MessageType, PublicKey};
+use toxcore::tox::{Conference, Group, Tox};
+use toxcore::types::{ConferenceNumber, FriendNumber, GroupNumber, PublicKey};
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub enum CommandSource {
     Friend(FriendNumber),
     Group(GroupNumber),
@@ -12,11 +11,9 @@ pub enum CommandSource {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct CommandContext {
     pub source: CommandSource,
     pub sender_pk: PublicKey,
-    pub message_type: MessageType,
 }
 
 pub trait Plugin: Send + Sync {
@@ -36,4 +33,20 @@ pub trait Plugin: Send + Sync {
     ) -> Result<Option<String>, Box<dyn Error>> {
         Ok(None)
     }
+}
+
+/// Returns the conference if the bot is in exactly one.
+pub fn the_conference(tox: &Tox) -> Option<Conference<'_>> {
+    only(tox.conference_chatlist())
+}
+
+/// Returns the group if the bot is in exactly one.
+pub fn the_group(tox: &Tox) -> Option<Group<'_>> {
+    only(tox.group_list())
+}
+
+fn only<T>(items: Vec<T>) -> Option<T> {
+    let mut items = items.into_iter();
+    let first = items.next()?;
+    items.next().is_none().then_some(first)
 }

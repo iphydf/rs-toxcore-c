@@ -1,6 +1,24 @@
 //! Bootstrap nodes. toxcore's own DNS is disabled, so hostnames are resolved
 //! here, through Tor when the bot uses it.
 
+#![deny(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::let_underscore_must_use,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable,
+    clippy::unused_result_ok,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::wildcard_enum_match_arm
+)]
+#![forbid(unsafe_code)]
+
 use serde::Deserialize;
 use std::error::Error;
 use std::net::IpAddr;
@@ -11,7 +29,7 @@ use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 
 use toxcore::tox::Tox;
-use toxcore::types::{DhtId, PUBLIC_KEY_SIZE};
+use toxcore::types::{DhtId, PUBLIC_KEY_SIZE, Port};
 
 pub const TOR_PROXY: (&str, u16) = ("127.0.0.1", 9050);
 
@@ -60,6 +78,17 @@ struct NodeList {
     nodes: Vec<ListedNode>,
 }
 
+/// The built-in nodes.
+pub fn fallback_nodes() -> Vec<Node> {
+    FALLBACK_NODES
+        .iter()
+        .map(|spec| {
+            #[expect(clippy::expect_used, reason = "a test parses them all")]
+            parse(spec).expect("valid built-in node")
+        })
+        .collect()
+}
+
 /// Parse a `HOST:PORT:HEXPK` CLI node spec. HEXPK is 64 hex chars; the host may
 /// itself contain colons (IPv6), so split off the key and port from the right.
 pub fn parse(spec: &str) -> Result<Node, String> {
@@ -96,10 +125,7 @@ pub async fn discover(url: &str, tor: bool, udp: bool) -> Vec<Node> {
         return nodes;
     }
     warn!("No usable nodes from {url}, using the built-in list");
-    FALLBACK_NODES
-        .iter()
-        .map(|spec| parse(spec).expect("valid built-in node"))
-        .collect()
+    fallback_nodes()
 }
 
 async fn fetch(url: &str, tor: bool) -> Result<Vec<ListedNode>, Box<dyn Error>> {
@@ -142,7 +168,7 @@ fn select(listed: Vec<ListedNode>, udp: bool) -> Vec<Node> {
         .collect()
 }
 
-/// Replaces each node's host with its IP address, dropping nodes that don't
+/// Replaces each node host with an IP address, and drops nodes that don't
 /// resolve.
 pub async fn resolve(nodes: Vec<Node>, tor: bool) -> Vec<Node> {
     let mut tasks = JoinSet::new();
@@ -192,7 +218,8 @@ async fn resolve_host(host: &str, tor: bool) -> Result<IpAddr, Box<dyn Error + S
         .ok_or_else(|| "no addresses".into())
 }
 
-/// Resolves `host` with Tor's SOCKS5 RESOLVE extension (as `tor-resolve` does).
+/// Resolves `host` with the SOCKS5 RESOLVE extension of Tor, like
+/// `tor-resolve`.
 async fn tor_resolve(host: &str) -> Result<IpAddr, Box<dyn Error + Send + Sync>> {
     let mut stream = TcpStream::connect(TOR_PROXY).await?;
     stream.write_all(&[5, 1, 0]).await?;
@@ -231,15 +258,13 @@ pub fn bootstrap(tox: &Tox, nodes: &[Node]) {
     info!("Bootstrapping from {} nodes", nodes.len());
     for node in nodes {
         if let Ok(pk_bytes) = hex::decode(&node.public_key)
-            && pk_bytes.len() == PUBLIC_KEY_SIZE
+            && let Ok(pk_arr) = <[u8; PUBLIC_KEY_SIZE]>::try_from(pk_bytes)
         {
-            let mut pk_arr = [0u8; PUBLIC_KEY_SIZE];
-            pk_arr.copy_from_slice(&pk_bytes);
             let dht_id = DhtId(pk_arr);
-            if let Err(e) = tox.bootstrap(&node.host, node.port, &dht_id) {
+            if let Err(e) = tox.bootstrap(node.host.as_str(), Port(node.port), &dht_id) {
                 error!("Failed to bootstrap to node {}: {}", node.host, e);
             }
-            if let Err(e) = tox.add_tcp_relay(&node.host, node.port, &dht_id) {
+            if let Err(e) = tox.add_tcp_relay(node.host.as_str(), Port(node.port), &dht_id) {
                 error!("Failed to add tcp relay {}: {}", node.host, e);
             }
         }

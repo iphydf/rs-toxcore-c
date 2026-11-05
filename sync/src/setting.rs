@@ -1,20 +1,20 @@
-//! Settings: what the account chooses for itself or its conversations, the
-//! same on every device of it, as account-sync.md defines them.
+//! Account settings for the account itself or for conversations. Every device
+//! has the same settings. See account-sync.md.
 
 use tox_proto::ToxProto;
 pub use tox_proto::{Kept, Variant};
 
 use crate::event::GraphId;
 
-/// The longest a setting's encoding may be, as every device keeps them all.
+/// Maximum size of an encoded setting, because every device keeps all settings.
 pub const MAX_SETTING: usize = 1024;
 
-/// What a setting applies to.
+/// Scope of a setting.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, ToxProto)]
 #[repr(u8)]
 pub enum Scope {
     Account = 0,
-    /// One of the account's conversations, by its graph.
+    /// Conversation of the account with this graph.
     Conversation(GraphId) = 1,
     #[tox(catch_all)]
     Unknown {
@@ -23,16 +23,16 @@ pub enum Scope {
     },
 }
 
-/// Each variant's discriminant is its kind on the wire; a scope has at most
-/// one setting of each kind.
+/// Variant discriminants are the kinds on the wire. A scope has at most one
+/// setting of each kind.
 #[derive(Debug, Clone, PartialEq, Eq, ToxProto)]
 #[tox(lenient)]
 #[repr(u8)]
 pub enum Setting {
     Mute(Mute) = 0,
     PictureFormat(PictureFormat) = 1,
-    /// Of a kind this version doesn't know, or that doesn't decode: kept and
-    /// passed on, but not acted on.
+    /// Setting of an unknown kind, or one that doesn't decode. We keep and pass
+    /// on such settings without acting on them.
     #[tox(catch_all)]
     Unknown {
         discriminant: u32,
@@ -40,13 +40,13 @@ pub enum Setting {
     },
 }
 
-/// Whether `setting`'s encoding is at most `MAX_SETTING` bytes.
+/// Returns true if the encoding of `setting` is at most `MAX_SETTING` bytes.
 pub fn fits(setting: &Kept<Setting>) -> bool {
     tox_proto::serialize(setting).is_ok_and(|bytes| bytes.len() <= MAX_SETTING)
 }
 
-/// The conversation doesn't notify until `until`, in ms since the Unix
-/// epoch, or ever where it's none, but for messages naming the account where
+/// The conversation doesn't notify until `until` (ms since the Unix epoch), or
+/// ever if it's None, except for messages that mention the account if
 /// `mentions`.
 #[derive(Debug, Clone, PartialEq, Eq, ToxProto)]
 pub struct Mute {
@@ -60,7 +60,7 @@ pub struct PictureFormat {
     pub format: PictureEncoding,
 }
 
-/// How pictures sent in a conversation are encoded.
+/// Encodings for pictures sent in a conversation.
 #[derive(Debug, Clone, PartialEq, Eq, ToxProto)]
 #[repr(u8)]
 pub enum PictureEncoding {

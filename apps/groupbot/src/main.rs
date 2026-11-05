@@ -1,3 +1,20 @@
+#![deny(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::let_underscore_must_use,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable,
+    clippy::unused_result_ok,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::wildcard_enum_match_arm
+)]
+#![forbid(unsafe_code)]
 use clap::Parser;
 use std::error::Error;
 use std::fs;
@@ -9,17 +26,17 @@ use tracing::{debug, error, info};
 
 use toxcore::tox::events::Event;
 use toxcore::tox::{
-    ConferenceNumber, GroupNumber, Options, Tox, ToxProxyType, ToxSavedataType, encryptsave,
+    ConferenceNumber, GroupNumber, Options, ProxyType, SavedataType, Tox, encryptsave,
 };
 use toxcore::types::{
-    ConferencePeerNumber, FriendNumber, GroupPeerNumber, MessageType, PublicKey, ToxConferenceType,
-    ToxConnection,
+    ConferencePeerNumber, ConferenceType, Connection, FriendNumber, GroupPeerNumber, MessageType,
+    Port, PublicKey,
 };
 
 mod plugin;
 mod plugins;
 
-use plugin::{CommandContext, CommandSource, Plugin};
+use plugin::{CommandContext, CommandSource, Plugin, the_conference, the_group};
 use plugins::{Echo, Forwarder, GitHub};
 
 #[derive(Parser, Debug)]
@@ -43,21 +60,28 @@ struct Args {
     /// clearnet/local lab, optionally alongside `--tor false`.
     #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
     udp: bool,
-    /// Bootstrap + TCP-relay node(s), each `HOST:PORT:HEXPK`. When given, these
-    /// replace the `--nodes-url` fetch entirely (lets the bot run fully offline
-    /// against a local node). Repeatable.
+    /// Public key of the friend that the bot takes commands and invites from.
+    #[arg(
+        long,
+        default_value = "ED8A3FF5C756546A912EAABD0EE9381ABA9C47F18AF24C4725073441A84F3A27",
+        value_parser = parse_key
+    )]
+    admin: PublicKey,
+    /// Bootstrap and TCP relay node, as `HOST:PORT:HEXPK`. Can be given
+    /// multiple times. If given, the bot doesn't fetch `--nodes-url`, so it can
+    /// run offline against a local node.
     #[arg(long = "bootstrap-node", value_name = "HOST:PORT:HEXPK")]
     bootstrap_nodes: Vec<String>,
 }
 
 enum BotEvent {
-    SelfConnectionStatus(ToxConnection),
+    SelfConnectionStatus(Connection),
     FriendRequest(PublicKey, String),
-    FriendConnectionStatus(FriendNumber, ToxConnection),
+    FriendConnectionStatus(FriendNumber, Connection),
     FriendMessage(FriendNumber, MessageType, String),
     GroupMessage(GroupNumber, GroupPeerNumber, MessageType, String),
     ConferenceMessage(ConferenceNumber, ConferencePeerNumber, MessageType, String),
-    ConferenceInvite(FriendNumber, ToxConferenceType, Vec<u8>),
+    ConferenceInvite(FriendNumber, ConferenceType, Vec<u8>),
     GroupInvite(FriendNumber, Vec<u8>),
 }
 
@@ -66,6 +90,63 @@ struct GroupBot {
     plugins: Vec<Box<dyn Plugin>>,
     savefile: Option<PathBuf>,
     password: Option<String>,
+    admin: PublicKey,
+}
+
+/// Parses a public key in hex for `--admin`.
+fn parse_key(hex: &str) -> Result<PublicKey, String> {
+    let bytes = hex::decode(hex).map_err(|e| e.to_string())?;
+    let key = <[u8; 32]>::try_from(bytes).map_err(|_| "a public key is 32 bytes".to_owned())?;
+    Ok(PublicKey(key))
+}
+
+/// Decodes text from peers. Tox gives us text as bytes.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "the bot ignores other events"
+)]
+fn bot_event(event: &Event) -> Option<BotEvent> {
+    match event {
+        Event::SelfConnectionStatus(e) => {
+            Some(BotEvent::SelfConnectionStatus(e.connection_status()))
+        }
+        Event::FriendRequest(e) => Some(BotEvent::FriendRequest(e.public_key(), text(e.message()))),
+        Event::FriendConnectionStatus(e) => Some(BotEvent::FriendConnectionStatus(
+            e.friend_number(),
+            e.connection_status(),
+        )),
+        Event::FriendMessage(e) => Some(BotEvent::FriendMessage(
+            e.friend_number(),
+            e.message_type(),
+            text(e.message()),
+        )),
+        Event::GroupMessage(e) => Some(BotEvent::GroupMessage(
+            e.group_number(),
+            e.peer_number(),
+            e.message_type(),
+            text(e.message()),
+        )),
+        Event::ConferenceMessage(e) => Some(BotEvent::ConferenceMessage(
+            e.conference_number(),
+            e.peer_number(),
+            e.message_type(),
+            text(e.message()),
+        )),
+        Event::ConferenceInvite(e) => Some(BotEvent::ConferenceInvite(
+            e.friend_number(),
+            e.conference_type(),
+            e.cookie().to_vec(),
+        )),
+        Event::GroupInvite(e) => Some(BotEvent::GroupInvite(
+            e.friend_number(),
+            e.invite_data().to_vec(),
+        )),
+        _ => None,
+    }
 }
 
 impl GroupBot {
@@ -81,6 +162,7 @@ impl GroupBot {
             plugins,
             savefile,
             password: args.password.clone(),
+            admin: args.admin,
         }
     }
 
@@ -96,29 +178,22 @@ impl GroupBot {
     }
 
     fn is_admin(&self, pk: &PublicKey) -> bool {
-        match self.tox.friend(FriendNumber(0)).public_key() {
-            Ok(admin_pk) => admin_pk == *pk,
-            Err(_) => false,
-        }
+        *pk == self.admin
+    }
+
+    /// Returns true if the friend is the admin.
+    fn is_admin_friend(&self, friend: FriendNumber) -> bool {
+        self.tox
+            .friend(friend)
+            .public_key()
+            .is_ok_and(|pk| self.is_admin(&pk))
     }
 
     async fn handle_command(&mut self, context: &CommandContext, message: &str) -> Option<String> {
-        if !message.starts_with('!') {
-            return None;
-        }
+        let command = message.strip_prefix('!')?;
+        let parts: Vec<String> = command.split_whitespace().map(|s| s.to_string()).collect();
+        let (cmd, args) = parts.split_first()?;
 
-        let parts: Vec<String> = message[1..]
-            .split_whitespace()
-            .map(|s| s.to_string())
-            .collect();
-        if parts.is_empty() {
-            return None;
-        }
-
-        let cmd = &parts[0];
-        let args = &parts[1..];
-
-        // Built-in commands
         match cmd.as_str() {
             "save" => {
                 if !self.is_admin(&context.sender_pk) {
@@ -142,7 +217,9 @@ impl GroupBot {
                     if let Err(e) = tox.set_name(new_nick.as_bytes()) {
                         error!("Failed to set nick: {}", e);
                     }
-                    if let Err(e) = tox.group(GroupNumber(0)).self_set_name(new_nick.as_bytes()) {
+                    if let Some(group) = the_group(tox)
+                        && let Err(e) = group.self_set_name(new_nick.as_bytes())
+                    {
                         error!("Failed to set group nick: {}", e);
                     }
                 }
@@ -154,14 +231,18 @@ impl GroupBot {
                 }
                 {
                     let tox = &self.tox;
-                    if let Err(e) = tox.conference(ConferenceNumber(0)).delete() {
+                    if let Some(conference) = the_conference(tox)
+                        && let Err(e) = conference.delete()
+                    {
                         error!("Failed to delete conference: {}", e);
                     }
-                    if let Err(e) = tox.group(GroupNumber(0)).leave(Some(b"Goodbye!")) {
+                    if let Some(group) = the_group(tox)
+                        && let Err(e) = group.leave(b"Goodbye!")
+                    {
                         error!("Failed to leave group: {}", e);
                     }
                 }
-                return Some("Left conference and group 0.".to_string());
+                return Some("Left the conference and the group.".to_string());
             }
             _ => {}
         }
@@ -214,19 +295,13 @@ impl GroupBot {
     async fn run(&mut self, shutdown: Arc<AtomicBool>) -> Result<(), Box<dyn Error>> {
         {
             let tox = &self.tox;
-            let conferences = tox.conference_chatlist();
-            if !conferences
-                .iter()
-                .any(|c| c.number() == ConferenceNumber(0))
-            {
-                error!("Conference 0 not found in chatlist! Invitation logic will fail.");
-            } else {
-                info!("Conference 0 found.");
+            match the_conference(tox) {
+                Some(c) => info!("The conference is {}.", c.number()),
+                None => error!("The profile needs just one conference to invite friends to."),
             }
-            if tox.group_count() == 0 {
-                error!("No groups found! Group invitation logic will fail.");
-            } else {
-                info!("Group 0 found (assuming first group is 0).");
+            match the_group(tox) {
+                Some(g) => info!("The group is {}.", g.number()),
+                None => error!("The profile needs just one group to invite friends to."),
             }
         }
         let mut last_save = Instant::now();
@@ -248,67 +323,13 @@ impl GroupBot {
 
             if let Ok(events) = self.tox.events() {
                 for event in &events {
-                    // Dispatch to plugins
                     for plugin in &mut self.plugins {
                         if let Err(e) = plugin.on_event(&self.tox, &event) {
                             error!("Plugin {} error: {}", plugin.name(), e);
                         }
                     }
 
-                    match event {
-                        Event::SelfConnectionStatus(e) => {
-                            bot_events.push(BotEvent::SelfConnectionStatus(e.connection_status()));
-                        }
-                        Event::FriendRequest(e) => {
-                            bot_events.push(BotEvent::FriendRequest(
-                                e.public_key(),
-                                String::from_utf8_lossy(e.message()).into_owned(),
-                            ));
-                        }
-                        Event::FriendConnectionStatus(e) => {
-                            bot_events.push(BotEvent::FriendConnectionStatus(
-                                e.friend_number(),
-                                e.connection_status(),
-                            ));
-                        }
-                        Event::FriendMessage(e) => {
-                            bot_events.push(BotEvent::FriendMessage(
-                                e.friend_number(),
-                                e.message_type(),
-                                String::from_utf8_lossy(e.message()).into_owned(),
-                            ));
-                        }
-                        Event::GroupMessage(e) => {
-                            bot_events.push(BotEvent::GroupMessage(
-                                e.group_number(),
-                                e.peer_id(),
-                                e.message_type(),
-                                String::from_utf8_lossy(e.message()).into_owned(),
-                            ));
-                        }
-                        Event::ConferenceMessage(e) => {
-                            bot_events.push(BotEvent::ConferenceMessage(
-                                e.conference_number(),
-                                e.peer_number(),
-                                e.message_type(),
-                                String::from_utf8_lossy(e.message()).into_owned(),
-                            ));
-                        }
-                        Event::ConferenceInvite(e) => {
-                            bot_events.push(BotEvent::ConferenceInvite(
-                                e.friend_number(),
-                                e.conference_type(),
-                                e.cookie().to_vec(),
-                            ));
-                        }
-                        Event::GroupInvite(e) => {
-                            bot_events.push(BotEvent::GroupInvite(
-                                e.friend_number(),
-                                e.invite_data().to_vec(),
-                            ));
-                        }
-                        _ => {}
-                    }
+                    bot_events.extend(bot_event(&event));
                 }
             }
 
@@ -323,31 +344,37 @@ impl GroupBot {
                             hex::encode(pk.0),
                             message
                         );
-                        let _ = self.tox.friend_add_norequest(&pk);
+                        if let Err(e) = self.tox.friend_add_norequest(&pk) {
+                            error!("Failed to accept friend request: {}", e);
+                        }
                         if let Err(e) = self.save() {
                             error!("Failed to save state after friend request: {}", e);
                         }
                     }
                     BotEvent::FriendConnectionStatus(friend_number, status) => {
-                        debug!("Friend {} status: {:?}", friend_number.0, status);
-                        if status != ToxConnection::TOX_CONNECTION_NONE {
+                        debug!("Friend {} status: {:?}", friend_number, status);
+                        if status != Connection::None {
                             let tox = &self.tox;
                             let friend = tox.friend(friend_number);
                             debug!(
-                                "Inviting friend {} to conference 0 and group 0",
-                                friend_number.0
+                                "Inviting friend {} to the conference and group",
+                                friend_number
                             );
 
-                            if let Err(e) = tox.conference(ConferenceNumber(0)).invite(&friend) {
+                            if let Some(conference) = the_conference(tox)
+                                && let Err(e) = conference.invite(&friend)
+                            {
                                 error!(
-                                    "Failed to invite friend {} to conference 0: {}",
-                                    friend_number.0, e
+                                    "Failed to invite friend {} to the conference: {}",
+                                    friend_number, e
                                 );
                             }
-                            if let Err(e) = tox.group(GroupNumber(0)).invite_friend(&friend) {
+                            if let Some(group) = the_group(tox)
+                                && let Err(e) = group.invite_friend(&friend)
+                            {
                                 error!(
-                                    "Failed to invite friend {} to group 0: {}",
-                                    friend_number.0, e
+                                    "Failed to invite friend {} to the group: {}",
+                                    friend_number, e
                                 );
                             }
                         }
@@ -358,7 +385,6 @@ impl GroupBot {
                             let context = CommandContext {
                                 source: CommandSource::Friend(friend_number),
                                 sender_pk: pk,
-                                message_type,
                             };
                             if let Some(reply) = self.handle_command(&context, &message).await {
                                 self.send_reply(&context.source, message_type, &reply).await;
@@ -379,14 +405,10 @@ impl GroupBot {
                                 let context = CommandContext {
                                     source: CommandSource::Group(group_number),
                                     sender_pk: pk,
-                                    message_type,
                                 };
                                 if let Some(reply) = self.handle_command(&context, &message).await {
-                                    let formatted_reply = format!(
-                                        "{}: {}",
-                                        String::from_utf8_lossy(&peer_name),
-                                        reply
-                                    );
+                                    let formatted_reply =
+                                        format!("{}: {}", text(&peer_name), reply);
                                     self.send_reply(
                                         &context.source,
                                         message_type,
@@ -420,14 +442,10 @@ impl GroupBot {
                                 let context = CommandContext {
                                     source: CommandSource::Conference(conference_number),
                                     sender_pk: pk,
-                                    message_type,
                                 };
                                 if let Some(reply) = self.handle_command(&context, &message).await {
-                                    let formatted_reply = format!(
-                                        "{}: {}",
-                                        String::from_utf8_lossy(&peer_name),
-                                        reply
-                                    );
+                                    let formatted_reply =
+                                        format!("{}: {}", text(&peer_name), reply);
                                     self.send_reply(
                                         &context.source,
                                         message_type,
@@ -439,7 +457,7 @@ impl GroupBot {
                         }
                     }
                     BotEvent::ConferenceInvite(friend_number, _type, cookie) => {
-                        if friend_number.0 == 0 {
+                        if self.is_admin_friend(friend_number) {
                             let tox = &self.tox;
                             if let Err(e) = tox.conference_join(&tox.friend(friend_number), &cookie)
                             {
@@ -448,13 +466,13 @@ impl GroupBot {
                         }
                     }
                     BotEvent::GroupInvite(friend_number, invite_data) => {
-                        if friend_number.0 == 0 {
+                        if self.is_admin_friend(friend_number) {
                             let tox = &self.tox;
                             if let Err(e) = tox.group_invite_accept(
                                 &tox.friend(friend_number),
                                 &invite_data,
                                 tox.name().as_slice(),
-                                None,
+                                &[],
                             ) {
                                 error!("Failed to accept group invite: {}", e);
                             }
@@ -471,7 +489,7 @@ impl GroupBot {
             }
 
             let tox_interval = self.tox.iteration_interval();
-            let sleep_until = now + Duration::from_millis(tox_interval as u64);
+            let sleep_until = now + Duration::from_millis(u64::from(tox_interval));
             let sleep_duration = sleep_until.saturating_duration_since(Instant::now());
 
             if !sleep_duration.is_zero() {
@@ -496,9 +514,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     opts.set_udp_enabled(args.udp);
 
     if args.tor {
-        opts.set_proxy_type(ToxProxyType::TOX_PROXY_TYPE_SOCKS5);
+        opts.set_proxy_type(ProxyType::Socks5);
         opts.set_proxy_host(nodes::TOR_PROXY.0)?;
-        opts.set_proxy_port(nodes::TOR_PROXY.1);
+        opts.set_proxy_port(Port(nodes::TOR_PROXY.1));
     }
 
     let savefile = args.savefile.clone().or_else(|| {
@@ -518,7 +536,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 return Err("Password required to decrypt save data".into());
             }
         }
-        opts.set_savedata_type(ToxSavedataType::TOX_SAVEDATA_TYPE_TOX_SAVE);
+        opts.set_savedata_type(SavedataType::ToxSave);
         opts.set_savedata_data(&data)?;
     }
 

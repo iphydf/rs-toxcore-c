@@ -51,11 +51,11 @@ fn test_a_variant_is_found_by_its_type() {
     let mute = Mute { until: Some(5) };
     let setting = Setting::from(mute.clone());
     assert_eq!((Mute::KIND, Format::KIND), (0, 1));
-    assert_eq!(setting.kind(), Mute::KIND);
+    assert_eq!(setting.kind(), u32::from(Mute::KIND));
     assert_eq!(Mute::of(&setting), Some(&mute));
     assert_eq!(Format::of(&setting), None);
     let unknown = Setting::Unknown {
-        discriminant: Mute::KIND,
+        discriminant: u32::from(Mute::KIND),
         data: vec![0x90],
     };
     assert_eq!(Mute::of(&unknown), None);

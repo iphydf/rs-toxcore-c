@@ -1,6 +1,7 @@
-//! The exchange both ends of a session run: each sends a `Summary`, answers
-//! the other's with `Heads` where they differ, asks with `Want` for heads it
-//! lacks, and answers `Want` and `History` from its own store.
+//! The exchange that both ends of a session run. Each end sends a `Summary` and
+//! answers the other `Summary` with `Heads` where they differ. Each end asks
+//! with `Want` for missing heads, and answers `Want` and `History` from the
+//! local store.
 
 use std::collections::HashMap;
 
@@ -23,8 +24,9 @@ pub fn summary(store: &EventStore) -> SessionMessage {
     )
 }
 
-/// Our heads of each graph the other side holds differently or not at all.
-/// Graphs only they have come back in their `Heads` for our summary.
+/// Returns our heads for each graph that the other side holds differently or
+/// not at all. Graphs that only the other side has come back in the `Heads`
+/// reply to our summary.
 pub fn heads_for(store: &EventStore, theirs: &[(GraphId, HeadsDigest)]) -> Vec<SessionMessage> {
     let theirs: HashMap<_, _> = theirs.iter().copied().collect();
     store
@@ -50,11 +52,20 @@ pub fn batches(events: impl IntoIterator<Item = Vec<u8>>) -> Vec<SessionMessage>
     let mut batch: Vec<Vec<u8>> = Vec::new();
     let mut size = 0;
     for bytes in events {
-        if size + bytes.len() > MAX_EVENTS_BYTES && !batch.is_empty() {
+        #[cfg_attr(
+            tokstyle,
+            expect(
+                tokstyle::peer_panic,
+                reason = "the batch and the next event are all in memory, so their sizes add up"
+            )
+        )]
+        let total = size + bytes.len();
+        if total > MAX_EVENTS_BYTES && !batch.is_empty() {
             messages.push(SessionMessage::Events(std::mem::take(&mut batch)));
-            size = 0;
+            size = bytes.len();
+        } else {
+            size = total;
         }
-        size += bytes.len();
         batch.push(bytes);
     }
     if !batch.is_empty() {
@@ -74,8 +85,9 @@ fn events<'a>(
     )
 }
 
-/// The replies to a message, as far as they only need the store. `Events`
-/// and `Live` are for the caller, which knows what to accept.
+/// Returns the replies to a message that only need the store. `Events` and
+/// `Live` are for the caller, which knows what to accept.
+#[cfg_attr(tokstyle, tokstyle::pure)]
 pub fn answer(store: &EventStore, message: &SessionMessage) -> Vec<SessionMessage> {
     match message {
         SessionMessage::Summary(theirs) => heads_for(store, theirs),
@@ -96,6 +108,12 @@ pub fn answer(store: &EventStore, message: &SessionMessage) -> Vec<SessionMessag
                     .filter(|id| store.get(id).is_some_and(|e| e.graph == *graph)),
             )
         }
-        _ => Vec::new(),
+        SessionMessage::Hello { .. }
+        | SessionMessage::Events(_)
+        | SessionMessage::WantBlob(_)
+        | SessionMessage::NoBlob(_)
+        | SessionMessage::Facts { .. }
+        | SessionMessage::Call { .. }
+        | SessionMessage::Unknown { .. } => Vec::new(),
     }
 }

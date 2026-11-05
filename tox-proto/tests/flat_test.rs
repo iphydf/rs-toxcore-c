@@ -248,7 +248,7 @@ fn test_skip_in_flat_struct() {
 
     let encoded = serialize(&val).expect("Serialization failed");
 
-    // Encoded as bin(2): [1, 3]
+    // Expected: bin(2) [1, 3], which is
     // 0xc4 0x02 0x01 0x03
     assert_eq!(encoded.len(), 4);
     assert_eq!(encoded[0], 0xc4);
@@ -261,5 +261,3 @@ fn test_skip_in_flat_struct() {
     assert_eq!(decoded.b, [0; 32]);
     assert_eq!(decoded.c, 3);
 }
-
-// end of file

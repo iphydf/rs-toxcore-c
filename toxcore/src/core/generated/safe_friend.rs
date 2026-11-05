@@ -29,7 +29,7 @@ impl<'a> From<&Friend<'a>> for FriendNumber {
 }
 
 impl<'a> Friend<'a> {
-    pub fn get_number(&self) -> FriendNumber {
+    pub fn number(&self) -> FriendNumber {
         self.number
     }
 
@@ -77,7 +77,7 @@ impl<'a> Friend<'a> {
             .map_err(ToxError::FriendQuery)
     }
 
-    pub fn status(&self) -> Result<ToxUserStatus> {
+    pub fn status(&self) -> Result<UserStatus> {
         self.tox
             .inner
             .core
@@ -85,7 +85,7 @@ impl<'a> Friend<'a> {
             .map_err(ToxError::FriendQuery)
     }
 
-    pub fn connection_status(&self) -> Result<ToxConnection> {
+    pub fn connection_status(&self) -> Result<Connection> {
         self.tox
             .inner
             .core
@@ -99,6 +99,14 @@ impl<'a> Friend<'a> {
             .core
             .friend_get_typing(self.number)
             .map_err(ToxError::FriendQuery)
+    }
+
+    pub fn set_typing(&self, typing: bool) -> Result<()> {
+        self.tox
+            .inner
+            .core
+            .self_set_typing(self.number, typing)
+            .map_err(ToxError::SetTyping)
     }
 
     pub fn send_message(&self, type_: MessageType, message: &[u8]) -> Result<FriendMessageId> {
@@ -124,12 +132,47 @@ impl<'a> Friend<'a> {
             .friend_send_lossless_packet(self.number, data)
             .map_err(ToxError::FriendCustomPacket)
     }
+}
 
-    pub fn set_typing(&self, typing: bool) -> Result<()> {
-        self.tox
-            .inner
+impl Tox {
+    pub fn friend(&self, number: FriendNumber) -> Friend<'_> {
+        Friend { tox: self, number }
+    }
+
+    pub fn friend_add<'arg>(
+        &self,
+        address: impl Into<Option<&'arg Address>>,
+        message: &[u8],
+    ) -> Result<Friend<'_>> {
+        self.inner
             .core
-            .self_set_typing(self.number, typing)
-            .map_err(ToxError::SetTyping)
+            .friend_add(address.into(), message)
+            .map_err(ToxError::FriendAdd)
+            .map(|number| self.friend(number))
+    }
+
+    pub fn friend_add_norequest(&self, public_key: &PublicKey) -> Result<Friend<'_>> {
+        self.inner
+            .core
+            .friend_add_norequest(public_key)
+            .map_err(ToxError::FriendAdd)
+            .map(|number| self.friend(number))
+    }
+
+    pub fn friend_by_public_key(&self, public_key: &PublicKey) -> Result<Friend<'_>> {
+        self.inner
+            .core
+            .friend_by_public_key(public_key)
+            .map_err(ToxError::FriendByPublicKey)
+            .map(|number| self.friend(number))
+    }
+
+    pub fn friend_list(&self) -> Vec<Friend<'_>> {
+        self.inner
+            .core
+            .self_get_friend_list()
+            .into_iter()
+            .map(|number| self.friend(number))
+            .collect()
     }
 }

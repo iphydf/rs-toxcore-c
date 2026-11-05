@@ -4,9 +4,9 @@ use syn::{Data, DeriveInput, Fields};
 
 use crate::has_tox_flag;
 
-/// `Fields` for a struct encoded as an array of its fields; for an enum with
-/// a `catch_all` variant, `kind()`; for a `#[tox(lenient)]` enum, the typed
-/// access to its variants.
+/// Implements `Fields` for structs that are encoded as an array of fields,
+/// `kind()` for enums with a `catch_all` variant, and typed access to the
+/// variants of `#[tox(lenient)]` enums.
 pub fn derive_variants_impl(input: &DeriveInput) -> TokenStream {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
@@ -19,7 +19,7 @@ pub fn derive_variants_impl(input: &DeriveInput) -> TokenStream {
             };
         }
         Data::Enum(e) => e,
-        _ => return quote! {},
+        Data::Struct(_) | Data::Union(_) => return quote! {},
     };
     let Some(catch_all) = e
         .variants
@@ -40,11 +40,14 @@ pub fn derive_variants_impl(input: &DeriveInput) -> TokenStream {
     let known: Vec<_> = e
         .variants
         .iter()
-        .zip(crate::discriminants(&e.variants))
+        .zip(match crate::discriminants(&e.variants) {
+            Ok(idxs) => idxs,
+            Err(e) => return e.to_compile_error(),
+        })
         .filter(|(v, _)| v.ident != *catch_all)
-        .map(|(v, idx)| (v, u32::from(idx)))
         .collect();
     let kinds = known.iter().map(|(v, idx)| {
+        let idx = u32::from(*idx);
         let v_ident = &v.ident;
         match &v.fields {
             Fields::Unit => quote! { Self::#v_ident => #idx, },
@@ -55,7 +58,8 @@ pub fn derive_variants_impl(input: &DeriveInput) -> TokenStream {
     let kind = quote! {
         #[automatically_derived]
         impl #impl_generics #name #ty_generics #where_clause {
-            /// The tag of the variant, or of the unknown one.
+            /// Returns the tag of the variant, or the tag that the unknown
+            /// variant was read with.
             pub fn kind(&self) -> u32 {
                 match self {
                     #(#kinds)*
@@ -76,7 +80,9 @@ pub fn derive_variants_impl(input: &DeriveInput) -> TokenStream {
         let v_ident = &v.ident;
         let ty = match &v.fields {
             Fields::Unnamed(f) if f.unnamed.len() == 1 => &f.unnamed[0].ty,
-            _ => return error(v, "a #[tox(lenient)] enum's variants each wrap one struct"),
+            Fields::Named(_) | Fields::Unnamed(_) | Fields::Unit => {
+                return error(v, "a #[tox(lenient)] enum's variants each wrap one struct");
+            }
         };
         access.push(quote! {
             const _: fn() = || {
@@ -86,7 +92,7 @@ pub fn derive_variants_impl(input: &DeriveInput) -> TokenStream {
 
             #[automatically_derived]
             impl ::tox_proto::Variant<#name> for #ty {
-                const KIND: u32 = #idx;
+                const KIND: u8 = #idx;
 
                 fn of(value: &#name) -> ::core::option::Option<&Self> {
                     match value {

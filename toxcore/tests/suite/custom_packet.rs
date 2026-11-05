@@ -31,11 +31,10 @@ pub fn subtest_friend_custom_packets(harness: &mut TestHarness) {
     };
 
     let pk1 = harness.toxes[1].tox.public_key();
-    let f0 = harness.toxes[0].tox.lookup_friend(&pk1).unwrap();
+    let f0 = harness.toxes[0].tox.friend_by_public_key(&pk1).unwrap();
 
-    // Packet IDs 160-255 are for custom packets.
-    // Lossy: 200-254
-    // Lossless: 160-191
+    // Custom packet IDs: 160 to 191 for lossless and 200 to 254 for lossy
+    // packets.
     let packet_lossy = vec![200u8, 1, 2, 3];
     let packet_lossless = vec![160u8, 4, 5, 6];
 
@@ -135,11 +134,10 @@ pub fn subtest_group_custom_packets(harness: &mut TestHarness) {
     while Instant::now().duration_since(start) < Duration::from_secs(10) {
         harness.iterate(&mut handler);
 
-        // Periodically send broadcast
+        // Send to everyone and to Bob until all four packets arrive.
         let _ = g0.send_custom_packet(false, &packet_lossy);
         let _ = g0.send_custom_packet(true, &packet_lossless);
 
-        // Periodically send private
         let _ = g0.send_custom_private_packet(GroupPeerNumber(bob_peer_id), false, &packet_lossy);
         let _ = g0.send_custom_private_packet(GroupPeerNumber(bob_peer_id), true, &packet_lossless);
 

@@ -6,7 +6,7 @@ pub fn subtest_encryptsave() {
     let passphrase = b"SuperSecretKey";
     let plaintext = b"This is a secret message.";
 
-    // 1. Test PassKey Derivation and Encryption
+    // Key derivation and encryption.
     let key = PassKey::derive(passphrase).expect("Failed to derive key");
     let ciphertext = key.encrypt(plaintext).expect("Failed to encrypt with key");
     assert_ne!(plaintext, ciphertext.as_slice());
@@ -17,7 +17,7 @@ pub fn subtest_encryptsave() {
         .expect("Failed to decrypt with key");
     assert_eq!(plaintext, decrypted.as_slice());
 
-    // 2. Test Convenience Functions
+    // Convenience functions.
     let ciphertext_conv = encrypt(plaintext, passphrase).expect("Failed to encrypt convenience");
     assert_ne!(plaintext, ciphertext_conv.as_slice());
     assert!(is_data_encrypted(&ciphertext_conv));
@@ -26,8 +26,8 @@ pub fn subtest_encryptsave() {
         decrypt(&ciphertext_conv, passphrase).expect("Failed to decrypt convenience");
     assert_eq!(plaintext, decrypted_conv.as_slice());
 
-    // 3. Test Salt extraction and manual derivation
-    let salt = get_salt(&ciphertext).expect("Failed to get salt");
+    // Salt extraction and derivation with a given salt.
+    let salt = get_salt(ciphertext.as_slice()).expect("Failed to get salt");
     let key_manual =
         PassKey::derive_with_salt(passphrase, &salt).expect("Failed to derive with salt");
     let decrypted_manual = key_manual

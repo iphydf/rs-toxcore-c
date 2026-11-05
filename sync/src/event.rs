@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use tox_proto::{Kept, ToxProto};
 use toxcore::types::{ConferenceId, FileId, GroupChatId, MessageType, PublicKey};
 
-use crate::fact::{Subject, Value};
+use crate::fact::{Privacy, Role, Subject, Value};
 use crate::setting::{Scope, Setting};
 
 pub type DecodeError = tox_proto::Error;
@@ -22,7 +22,7 @@ pub struct EventId(pub [u8; 32]);
 #[tox(flat)]
 pub struct GraphId(pub [u8; 32]);
 
-/// A file's bytes, named by their SHA-256.
+/// Blob ID: the SHA-256 of the file bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ToxProto)]
 #[tox(flat)]
 pub struct BlobId(pub [u8; 32]);
@@ -34,6 +34,13 @@ impl BlobId {
         loop {
             match bytes.read(&mut buf)? {
                 0 => return Ok(Self(hash.finalize().into())),
+                #[cfg_attr(
+                    tokstyle,
+                    expect(
+                        tokstyle::peer_panic,
+                        reason = "`read` never says it read more than the buffer holds"
+                    )
+                )]
                 n => hash.update(&buf[..n]),
             }
         }
@@ -79,7 +86,7 @@ pub enum ChatId {
     Conference(ConferenceId) = 1,
 }
 
-/// What a `ChatId` is of.
+/// Kind of chat that a `ChatId` refers to.
 #[derive(Debug, Clone, PartialEq, Eq, ToxProto)]
 #[repr(u8)]
 pub enum ChatKind {
@@ -102,17 +109,17 @@ impl ChatId {
     }
 }
 
-/// Each variant's discriminant is its tag on the wire. A variant with a
-/// single field is encoded as `[tag, field]`, so it can't gain fields later;
-/// new fields go on variants with several, marked `#[tox(default)]`.
+/// Variant discriminants are the tags on the wire. A variant with a single
+/// field is encoded as `[tag, field]`, so it can't get more fields later. New
+/// fields go on variants with several fields, marked `#[tox(default)]`.
 #[derive(Debug, Clone, PartialEq, Eq, ToxProto)]
 #[repr(u8)]
 pub enum Content {
-    // Conversation kinds, in a conversation's graph, are numbered from 0 and
-    // account kinds from 64; account-sync.md says why.
+    // Conversation kinds (in a conversation graph) are numbered from 0, and
+    // account kinds from 64. account-sync.md says why.
 
-    // A message's bytes are as Tox carries them; only clients showing them
-    // decode them.
+    // We store message bytes as Tox gives them. Clients decode the text
+    // themselves.
     Received {
         from: Option<PublicKey>,
         sender: String,
@@ -133,7 +140,8 @@ pub enum Content {
     Notice {
         text: String,
     } = 4,
-    /// From a device, `blob` is the file it asks the home to send.
+    /// A file transfer. In events from a device, `blob` names the file to send
+    /// through the home.
     File {
         sender: String,
         file_id: Option<FileId>,
@@ -143,7 +151,8 @@ pub enum Content {
         #[tox(default)]
         blob: Option<BlobId>,
     } = 5,
-    /// `blob` is the file's, which the home holds, when it ended well.
+    /// File transfer end. On success, `blob` has the file content, which the
+    /// home holds.
     FileEnded {
         file: EventId,
         ok: bool,
@@ -169,6 +178,63 @@ pub enum Content {
         #[tox(default)]
         declined: bool,
     } = 9,
+    /// A message to the account alone in a group, from `from`.
+    ReceivedPrivately {
+        from: PublicKey,
+        sender: String,
+        message: Vec<u8>,
+        kind: MessageType,
+    } = 10,
+    /// "Please send this to `to` alone": `Sent` and `Delivered` answer it as
+    /// they answer `Send`.
+    SendPrivately {
+        to: PublicKey,
+        sender: String,
+        message: Vec<u8>,
+        kind: MessageType,
+    } = 11,
+    // Tags 12 to 17 are chat events for clients to put into words. `by` is the
+    // peer that did it (if Tox says), with name `name`.
+    PeerJoined {
+        peer: PublicKey,
+        name: String,
+    } = 12,
+    /// `name` is what they were last called.
+    PeerLeft {
+        peer: PublicKey,
+        name: String,
+    } = 13,
+    PeerRenamed {
+        peer: PublicKey,
+        old: String,
+        name: String,
+    } = 14,
+    /// A group's topic.
+    TopicSet {
+        by: Option<PublicKey>,
+        name: String,
+        topic: String,
+    } = 15,
+    /// Chat name: the title of a conference or the name of a group.
+    TitleSet {
+        by: Option<PublicKey>,
+        name: String,
+        title: String,
+    } = 16,
+    /// `peer` got `role`, or was kicked if it's absent.
+    Moderated {
+        by: Option<PublicKey>,
+        name: String,
+        peer: Option<PublicKey>,
+        peer_name: String,
+        role: Option<Role>,
+    } = 17,
+    /// The home took `event` from a device but can't carry it out. The
+    /// `reason` says why.
+    Refused {
+        event: EventId,
+        reason: String,
+    } = 18,
 
     WantFriend {
         pk: PublicKey,
@@ -180,7 +246,7 @@ pub enum Content {
     UnwantFriend {
         pk: PublicKey,
     } = 65,
-    /// Messages in `graph` up to `event`, whose rank is `rank`, have been read.
+    /// Read marker: messages in `graph` are read up to `event` (rank `rank`).
     ReadUpTo {
         graph: GraphId,
         event: EventId,
@@ -191,7 +257,7 @@ pub enum Content {
         message: String,
     } = 67,
     /// `chat` shows with `into`, as `bot` in `chat` and `into_bot` in `into`
-    /// relay messages between them; unmerged where `merged` is false.
+    /// relay messages between them. Unmerged if `merged` is false.
     MergeChat {
         chat: ChatId,
         bot: PublicKey,
@@ -199,42 +265,42 @@ pub enum Content {
         into_bot: PublicKey,
         merged: bool,
     } = 68,
-    /// `bot` in `chat` relays messages from another chat as `<name> text`;
-    /// no more where `relays` is false.
+    /// `bot` in `chat` relays messages from another chat as `<name> text`. It
+    /// stops if `relays` is false.
     RelayBot {
         chat: ChatId,
         bot: PublicKey,
         relays: bool,
     } = 69,
-    /// What Tox says `subject` has.
+    /// Value of `subject` from Tox.
     Fact {
         subject: Subject,
         value: Value,
     } = 70,
-    /// What a device wants Tox to say `subject` has.
+    /// A value that a device wants Tox to report for `subject`.
     Want {
         subject: Subject,
         value: Value,
     } = 71,
-    /// Friend `from` invites the account to a chat named `name`, empty for a
-    /// conference; `invite` is what Tox joins it with.
+    /// Friend `from` invites the account to a chat named `name` (empty for
+    /// conferences). Tox joins the chat with the `invite` data.
     ChatInvite {
         from: PublicKey,
         kind: ChatKind,
         name: String,
         invite: Vec<u8>,
     } = 72,
-    /// A device's answer to the invite `invite`: join the chat, with the
-    /// group's password if it has one, or decline.
+    /// Answer of a device to `invite`: join the chat (with the group password
+    /// if it has one), or decline.
     AnswerInvite {
         invite: EventId,
         join: bool,
         #[tox(default)]
         password: Option<String>,
     } = 73,
-    /// The home carried out a join of the invite `invite`: the chat it
-    /// joined, or none where Tox refused, `needs_password` where for a
-    /// missing or wrong password.
+    /// Result of a join by the home from `invite`. `chat` is the joined chat,
+    /// or None if Tox refused. `needs_password` is true if the refusal was
+    /// because of a missing or wrong password.
     InviteJoined {
         invite: EventId,
         chat: Option<ChatId>,
@@ -251,6 +317,38 @@ pub enum Content {
         scope: Scope,
         kind: u32,
     } = 76,
+    /// `pk` is a device of the account, named `name`.
+    Device {
+        pk: PublicKey,
+        name: String,
+    } = 77,
+    /// `pk` is no longer a device of the account.
+    DeviceGone {
+        pk: PublicKey,
+    } = 78,
+    /// Asks the home to found a chat called `name`. If `kind` is a group,
+    /// `privacy` says whether it's public.
+    NewChat {
+        kind: ChatKind,
+        name: String,
+        privacy: Privacy,
+    } = 79,
+    /// Asks the home to join a public group by its chat ID.
+    JoinChat {
+        chat_id: GroupChatId,
+        password: Option<String>,
+    } = 80,
+    /// Asks the home to invite `friend` to `chat`.
+    InviteToChat {
+        chat: ChatId,
+        friend: PublicKey,
+    } = 81,
+    /// Result of the `NewChat` or `JoinChat` event `intent` on the home: the
+    /// chat, or None if Tox refused.
+    ChatJoined {
+        intent: EventId,
+        chat: Option<ChatId>,
+    } = 82,
     /// From a newer version: stored and passed on, but not understood.
     #[tox(catch_all)]
     Unknown {
@@ -259,8 +357,8 @@ pub enum Content {
     },
 }
 
-/// The most milliseconds from the epoch an event's time may be, either way:
-/// as far as ECMAScript's and Dart's dates go.
+/// Maximum distance of an event time from the epoch in ms, either way. This is
+/// the range of dates in ECMAScript and Dart.
 pub const MAX_TIME: i64 = 8_640_000_000_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, ToxProto)]
@@ -269,13 +367,16 @@ pub struct Event {
     pub author: PublicKey,
     pub parents: Vec<EventId>,
     pub rank: u64,
-    /// Milliseconds since the Unix epoch, by the author's clock.
+    /// Time when the author wrote this event, in milliseconds since the Unix
+    /// epoch.
     pub time: i64,
     pub content: Content,
 }
 
 impl Event {
-    /// `[version, event]`. Its hash is the event's ID.
+    /// Encodes the event as `[version, event]`. The hash of this encoding is
+    /// the event ID.
+    #[expect(clippy::expect_used, reason = "writing to memory can't fail")]
     pub fn encode(&self) -> Vec<u8> {
         tox_proto::serialize(&(VERSION, self)).expect("events always encode")
     }
