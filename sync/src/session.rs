@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 
 use crate::event::{EventId, GraphId};
-use crate::protocol::{HeadsDigest, SessionMessage};
+use crate::fact::{Subject, Value};
+use crate::protocol::{HeadsDigest, ReadMark, SessionMessage};
 use crate::store::EventStore;
 
 /// Maximum payload size per `Events` batch so live events are not delayed
@@ -75,6 +76,105 @@ pub fn batches(events: impl IntoIterator<Item = Vec<u8>>) -> Vec<SessionMessage>
     messages
 }
 
+/// Packs live facts into `Facts` messages capped at `MAX_EVENTS_BYTES`. When
+/// `all` is true, the first message carries `all: true` (even if empty, so the
+/// receiver clears prior live facts) and any following chunks carry `all: false`.
+pub fn fact_batches(facts: Vec<(Subject, Value)>, all: bool) -> Vec<SessionMessage> {
+    if facts.is_empty() {
+        return if all {
+            vec![SessionMessage::Facts {
+                facts: Vec::new(),
+                all: true,
+            }]
+        } else {
+            Vec::new()
+        };
+    }
+    let mut messages = Vec::new();
+    let mut batch: Vec<(Subject, Value)> = Vec::new();
+    let mut size = 0usize;
+    let mut is_all = all;
+    for fact in facts {
+        let len = tox_proto::serialize(&fact).map_or(0, |b| b.len());
+        #[cfg_attr(
+            tokstyle,
+            expect(
+                tokstyle::peer_panic,
+                reason = "total byte length fits in usize because all buffers are in memory"
+            )
+        )]
+        let total = size + len;
+        if total > MAX_EVENTS_BYTES && !batch.is_empty() {
+            messages.push(SessionMessage::Facts {
+                facts: std::mem::take(&mut batch),
+                all: is_all,
+            });
+            is_all = false;
+            size = len;
+        } else {
+            size = total;
+        }
+        batch.push(fact);
+    }
+    if !batch.is_empty() {
+        messages.push(SessionMessage::Facts {
+            facts: batch,
+            all: is_all,
+        });
+    }
+    messages
+}
+
+/// Packs read marks into `Read` messages capped at `MAX_EVENTS_BYTES`.
+pub fn read_batches(marks: Vec<ReadMark>) -> Vec<SessionMessage> {
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let mut messages = Vec::new();
+    let mut batch: Vec<ReadMark> = Vec::new();
+    let mut size = 0usize;
+    for mark in marks {
+        let len = tox_proto::serialize(&mark).map_or(0, |b| b.len());
+        #[cfg_attr(
+            tokstyle,
+            expect(
+                tokstyle::peer_panic,
+                reason = "total byte length fits in usize because all buffers are in memory"
+            )
+        )]
+        let total = size + len;
+        if total > MAX_EVENTS_BYTES && !batch.is_empty() {
+            messages.push(SessionMessage::Read(std::mem::take(&mut batch)));
+            size = len;
+        } else {
+            size = total;
+        }
+        batch.push(mark);
+    }
+    if !batch.is_empty() {
+        messages.push(SessionMessage::Read(batch));
+    }
+    messages
+}
+
+/// Merges incoming read marks monotonically by `max (rank, event)` per graph,
+/// returning the marks that strictly advanced the local map.
+pub fn merge_read(
+    incoming: &[ReadMark],
+    current: &mut HashMap<GraphId, (u64, EventId)>,
+) -> Vec<ReadMark> {
+    let mut advanced = Vec::new();
+    for &mark in incoming {
+        let key = (mark.rank, mark.event);
+        let dominated = current.get(&mark.graph).is_some_and(|&cur| key <= cur);
+        if !dominated {
+            current.insert(mark.graph, key);
+            advanced.push(mark);
+        }
+    }
+    advanced
+}
+
 fn events<'a>(
     store: &EventStore,
     ids: impl IntoIterator<Item = &'a EventId>,
@@ -115,6 +215,7 @@ pub fn answer(store: &EventStore, message: &SessionMessage) -> Vec<SessionMessag
         | SessionMessage::NoBlob(_)
         | SessionMessage::Facts { .. }
         | SessionMessage::Call { .. }
+        | SessionMessage::Read(_)
         | SessionMessage::Unknown { .. } => Vec::new(),
     }
 }

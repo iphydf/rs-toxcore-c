@@ -8,25 +8,19 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 pub use snapshot::{buffer_to_string, configure_insta};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
+use tox_client::config::Config;
+use tox_client::model::{DomainState, FriendInfo, ToxSelfInfo};
+use tox_client::msg::{Cmd, IOAction};
 use toxcore::tox::Address;
 use toxcore::tox::Connection;
 use toxcore::tox::UserStatus;
 use toxcore::types::PublicKey;
 use toxxi::app::AppContext;
-use toxxi::config::Config;
-use toxxi::model::DomainState;
-use toxxi::model::FriendInfo;
-use toxxi::model::Model;
-use toxxi::model::SessionState;
-use toxxi::model::ToxSelfInfo;
-use toxxi::model::UiState;
-use toxxi::model::load_or_initialize;
-use toxxi::msg::{Cmd, IOAction, Msg};
-use toxxi::time::RealTimeProvider;
+use toxxi::model::{Model, UiState, load_or_initialize};
+use toxxi::msg::Msg;
 use toxxi::update::update;
 
 pub fn create_test_model() -> Model {
@@ -37,7 +31,7 @@ pub fn create_test_model() -> Model {
         "I am a test".to_string(),
         UserStatus::None,
     );
-    Model::new(domain, config.clone(), config)
+    Model::new(domain, config.clone(), config, UiState::new())
 }
 
 pub fn add_test_friend(model: &mut Model, pk: PublicKey) {
@@ -49,6 +43,7 @@ pub fn add_test_friend(model: &mut Model, pk: PublicKey) {
             status_message: "".to_string(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk);
@@ -77,6 +72,7 @@ pub fn start(config_dir: &Path, friends: &[PublicKey]) -> Model {
             status_message: String::new(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         })
         .collect();
     load_or_initialize(
@@ -94,11 +90,9 @@ pub fn app_context(rt: &Runtime, dir: &Path) -> (AppContext, mpsc::Receiver<IOAc
     let (tx_tox_action, _) = mpsc::channel();
     let (tx_io, rx_io) = mpsc::channel();
     let ctx = AppContext {
-        tx_tox_action,
-        tox_handle: rt.spawn(async {}),
+        runtime: tox_client::runtime::Runtime::new(tx_tox_action, tx_io, rt.spawn(async {})),
         savedata_path: None,
         config_dir: dir.to_path_buf(),
-        tx_io,
         screenshots_dir: dir.join("screenshots"),
     };
     (ctx, rx_io)
@@ -138,24 +132,12 @@ impl TestContext {
             console_messages: std::collections::VecDeque::new(),
             tox_logs: HashMap::new(),
             pending_items: Vec::new(),
-            next_internal_id: toxxi::model::InternalMessageId(1),
+            next_internal_id: tox_client::model::InternalMessageId(1),
             file_transfers: HashMap::new(),
         };
 
-        Model {
-            domain,
-            ui: UiState::new(),
-            session: SessionState::default(),
-            saved_config: config.clone(),
-            config,
-            tick_count: 0,
-            time_provider: Arc::new(RealTimeProvider::new(None)),
-            disk: Arc::new(toxxi::disk::RealDisk),
-            host_name: String::new(),
-            events: Default::default(),
-            message_events: HashMap::new(),
-            account: Default::default(),
-            blobs: Default::default(),
-        }
+        let mut model = Model::new(domain, config.clone(), config, UiState::new());
+        model.app = "toxxi";
+        model
     }
 }

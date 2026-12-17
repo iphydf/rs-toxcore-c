@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use toxxi::model::WindowId;
+use tox_client::model::WindowId;
 use toxxi_testing::tester::{TestClient, TestHarness};
 
 #[tokio::test]

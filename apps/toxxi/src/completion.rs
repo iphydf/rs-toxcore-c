@@ -3,8 +3,9 @@ use std::collections::HashSet;
 use toxcore::types::PublicKey;
 
 use crate::commands::COMMANDS;
-use crate::model::{MessageContent, Model, WindowId, mention_pattern};
+use crate::model::{Model, Windows};
 use crate::widgets::command_menu::find_fuzzy_indices;
+use tox_client::model::{MessageContent, WindowId, mention_pattern};
 
 pub fn complete_command_arguments(input: &str, model: &Model) -> Vec<(String, String)> {
     if !input.starts_with('/') {
@@ -56,7 +57,7 @@ pub fn complete_people(model: &Model, prefix: &str) -> Vec<(String, String)> {
             .domain
             .friends
             .iter()
-            .filter(|(pk, _)| !crate::sync::is_device(&model.config, pk))
+            .filter(|(pk, _)| !tox_client::sync::is_device(&model.config, pk))
             .map(|(pk, info)| (*pk, info.name.clone())),
     )
 }
@@ -87,10 +88,10 @@ fn complete_keys(
     let mut found: Vec<_> = keys
         .filter(|(pk, name)| {
             prefix.is_empty()
-                || crate::utils::encode_hex(&pk.0).starts_with(&prefix_lower)
+                || tox_client::utils::encode_hex(&pk.0).starts_with(&prefix_lower)
                 || !find_fuzzy_indices(name, prefix).is_empty()
         })
-        .map(|(pk, name)| (crate::utils::short_key(&pk), name))
+        .map(|(pk, name)| (tox_client::utils::short_key(&pk), name))
         .collect();
     found.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     found

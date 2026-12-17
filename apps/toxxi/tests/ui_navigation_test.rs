@@ -1,8 +1,8 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::WindowId;
 use toxcore::tox::GroupNumber;
 use toxcore::types::PublicKey;
-use toxxi::model::WindowId;
 use toxxi::ui::draw;
 use toxxi_testing::{create_test_model, send_key};
 
@@ -15,12 +15,13 @@ fn test_ui_navigation_rendering() {
     // Add friend entry for "Alice" because ensure_friend_window creates only the conversation.
     model.domain.friends.insert(
         f1_pk,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Alice".to_string(),
             public_key: Some(f1_pk),
             status_message: "".to_string(),
             connection: toxcore::tox::Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 

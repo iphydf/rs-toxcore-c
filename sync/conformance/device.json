@@ -130,7 +130,7 @@
           "label": "group"
         }
       ],
-      "name": "a device accepts a friend's file up to its auto-accept size that nobody answered and that hasn't ended"
+      "name": "auto-accept incoming friend file under size limit"
     }
   ],
   "graphs": {

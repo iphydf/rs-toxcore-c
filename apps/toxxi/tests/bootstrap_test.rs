@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::Write;
 use tempfile::tempdir;
-use toxxi::bootstrap::{Node, get_cached_nodes, select_random_nodes};
+use tox_client::bootstrap::{Node, get_cached_nodes, select_random_nodes};
 
 #[test]
 fn test_select_random_nodes() {

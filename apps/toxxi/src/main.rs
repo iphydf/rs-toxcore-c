@@ -21,14 +21,15 @@ use crossterm::event;
 use directories::{ProjectDirs, UserDirs};
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
-use toxxi::utils::Tell;
-
+#[cfg(unix)]
+use tox_client::msg::SystemEvent;
+use tox_client::runtime;
+#[cfg(unix)]
+use tox_client::utils::Tell;
 use toxxi::app;
-use toxxi::msg::{Msg, SystemEvent};
+use toxxi::msg::Msg;
 use toxxi::terminal::TerminalHandle;
 
 /// Toxxi - A Terminal Tox Client
@@ -76,9 +77,10 @@ async fn quit_on_signal(tx: mpsc::Sender<Msg>) {
 #[cfg(not(unix))]
 async fn quit_on_signal(_tx: mpsc::Sender<Msg>) {}
 
-/// Passes terminal input on until `stop` is set.
-fn read_input(tx: mpsc::Sender<Msg>, stop: Arc<AtomicBool>) {
-    while !stop.load(Ordering::Relaxed) {
+/// Passes terminal input on. Don't wait for this to end, because crossterm loops
+/// forever when the terminal is closed.
+fn read_input(tx: mpsc::Sender<Msg>) {
+    loop {
         if let Ok(true) = event::poll(Duration::from_millis(100))
             && let Ok(event) = event::read()
             && tx.send(Msg::Input(event)).is_err()
@@ -94,35 +96,37 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let data_dir = ProjectDirs::from("", "", "toxxi").map(|dirs| dirs.data_dir().to_path_buf());
     if let Some(dir) = &data_dir
-        && let Err(e) = toxxi::utils::private_dir(dir)
+        && let Err(e) = tox_client::utils::private_dir(dir)
     {
         eprintln!("Can't make {} private: {e}", dir.display());
     }
     let config_dir = data_dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let user_dirs = UserDirs::new();
     let dirs = app::Dirs {
-        savedata: args
-            .savedata
-            .map(PathBuf::from)
-            .or_else(|| data_dir.map(|dir| dir.join("savedata.tox"))),
-        downloads: user_dirs
-            .as_ref()
-            .and_then(|dirs| dirs.download_dir())
-            .map_or_else(|| config_dir.join("downloads"), PathBuf::from),
         screenshots: user_dirs
             .as_ref()
             .and_then(|dirs| dirs.picture_dir())
             .map_or_else(|| config_dir.join("screenshots"), PathBuf::from),
-        config: config_dir,
-        device: host_name(),
+        client: runtime::Dirs {
+            savedata: args
+                .savedata
+                .map(PathBuf::from)
+                .or_else(|| data_dir.map(|dir| dir.join("savedata.tox"))),
+            downloads: user_dirs
+                .as_ref()
+                .and_then(|dirs| dirs.download_dir())
+                .map_or_else(|| config_dir.join("downloads"), PathBuf::from),
+            config: config_dir,
+            device: host_name(),
+            app: "toxxi",
+            os: runtime::os_name(),
+        },
     };
 
     let (tx, rx) = mpsc::channel();
-    let stop_input = Arc::new(AtomicBool::new(false));
-    let input = std::thread::spawn({
+    std::thread::spawn({
         let tx = tx.clone();
-        let stop = stop_input.clone();
-        move || read_input(tx, stop)
+        move || read_input(tx)
     });
     let signals = tokio::spawn(quit_on_signal(tx.clone()));
 
@@ -145,16 +149,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         },
         (tx, rx),
-        |_| {},
     )
     .await;
 
-    stop_input.store(true, Ordering::Relaxed);
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "input thread panics are already logged"
-    )]
-    let _ = input.join();
     signals.abort();
     result
 }

@@ -1,5 +1,6 @@
+use tox_client::model::WindowId;
 use toxcore::types::PublicKey;
-use toxxi::model::WindowId;
+use toxxi::model::Windows;
 use toxxi::update::handle_enter;
 use toxxi_testing::{add_test_friend, create_test_model};
 

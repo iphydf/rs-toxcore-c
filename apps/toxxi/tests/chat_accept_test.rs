@@ -1,13 +1,14 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use tox_client::model::{FileTransferProgress, MessageStatus, TransferStatus, WindowId};
+use tox_client::msg::{Cmd, IOAction};
 use toxcore::types::{FileId, MessageType, PublicKey};
-use toxxi::model::{FileTransferProgress, MessageStatus, TransferStatus, UiMode, WindowId};
-use toxxi::msg::{Cmd, IOAction};
+use toxxi::model::{UiMode, UiState, Windows};
 use toxxi_testing::add_test_friend;
 
 fn setup_test_env() -> (toxxi::model::Model, ()) {
+    use tox_client::config::Config;
+    use tox_client::model::DomainState;
     use toxcore::tox::{Address, UserStatus};
-    use toxxi::config::Config;
-    use toxxi::model::DomainState;
 
     let pk = PublicKey([0; 32]);
     let tox_id = Address::from_public_key(pk, 0);
@@ -18,7 +19,7 @@ fn setup_test_env() -> (toxxi::model::Model, ()) {
         UserStatus::None,
     );
     let config = Config::default();
-    let model = toxxi::model::Model::new(domain, config.clone(), config.clone());
+    let model = toxxi::model::Model::new(domain, config.clone(), config.clone(), UiState::new());
 
     (model, ())
 }
@@ -57,12 +58,12 @@ async fn test_chat_window_file_accept() {
     );
 
     if let Some(conv) = model.domain.conversations.get_mut(&WindowId::Friend(pk)) {
-        conv.messages.push(toxxi::model::Message {
+        conv.messages.push(tox_client::model::Message {
             internal_id: model.domain.next_internal_id,
             sender: "Friend 0".to_string(),
             sender_pk: None,
             is_self: false,
-            content: toxxi::model::MessageContent::FileTransfer {
+            content: tox_client::model::MessageContent::FileTransfer {
                 file_id: Some(file),
                 name: "chat_accept.txt".to_string(),
                 size: 2048,

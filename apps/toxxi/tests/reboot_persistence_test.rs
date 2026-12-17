@@ -1,6 +1,6 @@
+use tox_client::model::{Conversation, PeerId, PeerInfo, WindowId};
 use toxcore::tox::{GroupNumber, GroupRole, UserStatus};
 use toxcore::types::{GroupChatId, PublicKey};
-use toxxi::model::{Conversation, PeerId, PeerInfo, WindowId};
 use toxxi_testing::TestContext;
 
 #[test]
@@ -43,7 +43,7 @@ fn test_reboot_persistence_peers_offline() {
     // Simulate restart by loading saved state before receiving Tox events.
     let new_model = toxxi::model::load_or_initialize(
         &ctx.config_dir,
-        toxxi::model::ToxSelfInfo {
+        tox_client::model::ToxSelfInfo {
             tox_id: model.domain.tox_id,
             name: model.domain.self_name.clone(),
             status_msg: model.domain.self_status_message.clone(),

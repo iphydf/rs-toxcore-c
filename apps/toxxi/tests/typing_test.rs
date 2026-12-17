@@ -1,11 +1,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
+use toxxi::model::{Model, Windows};
 
 use crossterm::event::{KeyCode, KeyModifiers};
+use tox_client::model::WindowId;
+use tox_client::msg::{Cmd, SystemEvent, ToxAction};
+use tox_client::time::FakeTimeProvider;
 use toxcore::types::PublicKey;
-use toxxi::model::{Model, WindowId};
-use toxxi::msg::{Cmd, Msg, SystemEvent, ToxAction};
-use toxxi::time::FakeTimeProvider;
+use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::{add_test_friend, create_test_model, send_key};
 

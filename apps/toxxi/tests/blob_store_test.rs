@@ -2,11 +2,12 @@ use std::io::Write;
 use std::sync::mpsc;
 use std::time::Duration;
 use tempfile::TempDir;
+use tox_client::io::spawn_io_worker;
+use tox_client::msg::{IOAction, IOEvent, ToxAction};
+use tox_client::sync::event::BlobId;
+use tox_client::sync::files::{blob_path, blobs_dir, file_id, part_path};
 use toxcore::types::{FileId, PublicKey};
-use toxxi::io::spawn_io_worker;
-use toxxi::msg::{IOAction, IOEvent, Msg, ToxAction};
-use toxxi::sync::event::BlobId;
-use toxxi::sync::files::{blob_path, blobs_dir, file_id, part_path};
+use toxxi::msg::Msg;
 
 const DEVICE: PublicKey = PublicKey([1u8; 32]);
 

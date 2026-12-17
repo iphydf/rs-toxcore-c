@@ -20,11 +20,11 @@
 #![forbid(unsafe_code)]
 
 use clap::Parser;
+use rand::RngCore;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::fs;
-use std::io::{self, Read};
-use std::os::unix::fs::FileExt;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
@@ -36,9 +36,9 @@ use toxcore::toxav::bit_rate::{AUDIO_BIT_RATE, VIDEO_BIT_RATE, VideoBitRates};
 use toxcore::toxav::events::{AvEvent, AvEvents};
 use toxcore::types::{
     AvBitRate, AvCallControl, AvFriendCallState, ConferenceNumber, ConferenceType, Connection,
-    FILE_ID_LENGTH, FileControl, FileId, FileKind, FileNumber, FileSendChunkError, FriendNumber,
-    GroupExitType, GroupNumber, GroupPeerNumber, GroupPrivacyState, MAX_MESSAGE_LENGTH,
-    MessageType, ToxError, UserStatus,
+    FileControl, FileId, FileKind, FileNumber, FileSendChunkError, FriendNumber, GroupExitType,
+    GroupNumber, GroupPeerNumber, GroupPrivacyState, MAX_MESSAGE_LENGTH, MessageType, ToxError,
+    UserStatus,
 };
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(600);
@@ -876,18 +876,22 @@ impl Bot {
         data: &[u8],
     ) -> Result<(), Box<dyn Error>> {
         if !data.is_empty() {
-            return match self.receiving.get(&(friend, number)) {
-                Some(receiving) => Ok(receiving.file.write_all_at(data, position)?),
+            return match self.receiving.get_mut(&(friend, number)) {
+                Some(receiving) => {
+                    receiving.file.seek(SeekFrom::Start(position))?;
+                    Ok(receiving.file.write_all(data)?)
+                }
                 None => Ok(()),
             };
         }
         let Some(receiving) = self.receiving.remove(&(friend, number)) else {
             return Ok(());
         };
-        let id = random_id()?;
+        let size = receiving.file.metadata()?.len();
+        drop(receiving.file);
+        let id = random_id();
         let path = self.path(tox, friend, &id)?;
         fs::rename(&receiving.path, &path)?;
-        let size = receiving.file.metadata()?.len();
         info!("Echoing file back to friend {friend}");
         self.offer(
             tox,
@@ -914,7 +918,7 @@ impl Bot {
         if length == 0 {
             return self.end(key);
         }
-        let chunk = match self.sending.get(&key) {
+        let chunk = match self.sending.get_mut(&key) {
             Some(Sending::Avatar) => {
                 let from = usize::try_from(position)?;
                 from.checked_add(length)
@@ -924,7 +928,8 @@ impl Bot {
             }
             Some(Sending::File(_, stored)) => {
                 let mut chunk = vec![0; length];
-                stored.read_exact_at(&mut chunk, position)?;
+                stored.seek(SeekFrom::Start(position))?;
+                stored.read_exact(&mut chunk)?;
                 chunk
             }
             None => return Ok(()),
@@ -965,7 +970,10 @@ impl Bot {
     fn cancelled(&mut self, friend: FriendNumber, number: FileNumber) {
         let key = (friend, number);
         let ended = match self.receiving.remove(&key) {
-            Some(receiving) => fs::remove_file(receiving.path).map_err(Into::into),
+            Some(receiving) => {
+                drop(receiving.file);
+                fs::remove_file(receiving.path).map_err(Into::into)
+            }
             None => self.end(key),
         };
         if let Err(e) = ended {
@@ -978,10 +986,11 @@ impl Bot {
     fn start(&mut self, key: (FriendNumber, FileNumber), sending: Sending) {
         if let Some(before) = self.sending.insert(key, sending) {
             *self.ended.entry(key).or_default() += 1;
-            if let Sending::File(offer, _) = before
-                && let Err(e) = fs::remove_file(&offer.path)
-            {
-                warn!("Failed to delete {}: {e}", offer.path.display());
+            if let Sending::File(offer, file) = before {
+                drop(file);
+                if let Err(e) = fs::remove_file(&offer.path) {
+                    warn!("Failed to delete {}: {e}", offer.path.display());
+                }
             }
         }
     }
@@ -996,7 +1005,8 @@ impl Bot {
             }
             return Ok(());
         }
-        if let Some(Sending::File(offer, _)) = self.sending.remove(&key) {
+        if let Some(Sending::File(offer, file)) = self.sending.remove(&key) {
+            drop(file);
             fs::remove_file(offer.path)?;
         }
         Ok(())
@@ -1014,12 +1024,21 @@ impl Bot {
             return Ok(FULL.to_owned());
         }
         let name = format!("random-{}.bin", size_text(size));
-        let id = random_id()?;
+        let id = random_id();
         let path = self.path(tox, friend, &id)?;
-        io::copy(
-            &mut fs::File::open("/dev/urandom")?.take(size),
-            &mut fs::File::create(&path)?,
-        )?;
+        let mut out = fs::File::create(&path)?;
+        let mut rng = rand::thread_rng();
+        let mut buf = [0_u8; 64 * 1024];
+        let mut left = size;
+        while left > 0 {
+            let n = usize::try_from(left).map_or(buf.len(), |n| n.min(buf.len()));
+            let Some(chunk) = buf.get_mut(..n) else {
+                break;
+            };
+            rng.fill_bytes(chunk);
+            out.write_all(chunk)?;
+            left = left.saturating_sub(chunk.len() as u64);
+        }
         let reply = format!("Sending you {name}");
         self.offer(
             tox,
@@ -1089,10 +1108,8 @@ impl Bot {
     }
 }
 
-fn random_id() -> io::Result<FileId> {
-    let mut id = [0; FILE_ID_LENGTH];
-    fs::File::open("/dev/urandom")?.read_exact(&mut id)?;
-    Ok(FileId(id))
+fn random_id() -> FileId {
+    FileId(rand::random())
 }
 
 /// Parses a size for `!file`: a number of bytes, or KiB or MiB with K or M.

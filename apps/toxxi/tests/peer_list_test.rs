@@ -1,7 +1,8 @@
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::PeerId;
 use toxcore::tox::{GroupNumber, UserStatus};
 use toxcore::types::{MessageType, PublicKey};
-use toxxi::model::PeerId;
+use toxxi::model::Windows;
 use toxxi::ui::draw;
 use toxxi_testing::create_test_model;
 
@@ -73,7 +74,7 @@ fn test_peer_list_namesake_distinction() {
     state.show_peers = true;
 
     if let Some(conv) = model.domain.conversations.get_mut(&window_id) {
-        conv.peers.push(toxxi::model::PeerInfo {
+        conv.peers.push(tox_client::model::PeerInfo {
             id: PeerId(PublicKey([1u8; 32])),
             name: "Tester".to_string(),
             role: None,
@@ -126,7 +127,7 @@ fn test_peer_list_status_colors() {
 
     if let Some(conv) = model.domain.conversations.get_mut(&window_id) {
         // Away peer
-        conv.peers.push(toxxi::model::PeerInfo {
+        conv.peers.push(tox_client::model::PeerInfo {
             id: PeerId(PublicKey([1u8; 32])),
             name: "AwayPeer".to_string(),
             role: None,
@@ -135,7 +136,7 @@ fn test_peer_list_status_colors() {
             seen_online: true,
         });
         // Busy peer
-        conv.peers.push(toxxi::model::PeerInfo {
+        conv.peers.push(tox_client::model::PeerInfo {
             id: PeerId(PublicKey([2u8; 32])),
             name: "BusyPeer".to_string(),
             role: None,
@@ -195,7 +196,7 @@ fn test_peer_list_roles_and_ignore() {
 
     if let Some(conv) = model.domain.conversations.get_mut(&window_id) {
         // Founder
-        conv.peers.push(toxxi::model::PeerInfo {
+        conv.peers.push(tox_client::model::PeerInfo {
             id: PeerId(PublicKey([11u8; 32])),
             name: "FounderPeer".to_string(),
             role: Some(GroupRole::Founder),
@@ -204,7 +205,7 @@ fn test_peer_list_roles_and_ignore() {
             seen_online: true,
         });
         // Ignored Moderator
-        conv.peers.push(toxxi::model::PeerInfo {
+        conv.peers.push(tox_client::model::PeerInfo {
             id: PeerId(PublicKey([12u8; 32])),
             name: "IgnoredMod".to_string(),
             role: Some(GroupRole::Moderator),
@@ -275,7 +276,7 @@ fn test_peer_list_not_shown_in_friend_window() {
         .ui
         .window_ids
         .iter()
-        .position(|&id| id == toxxi::model::WindowId::Friend(pk))
+        .position(|&id| id == tox_client::model::WindowId::Friend(pk))
         .unwrap();
     model.set_active_window(window_idx);
 

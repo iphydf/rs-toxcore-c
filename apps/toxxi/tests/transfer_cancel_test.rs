@@ -1,7 +1,8 @@
 use crossterm::event::{KeyCode, KeyModifiers};
+use tox_client::msg::{Cmd, IOAction, ToxEvent};
 use toxcore::types::{FileId, FileKind, PublicKey};
 use toxxi::model::Model;
-use toxxi::msg::{Cmd, IOAction, Msg, ToxEvent};
+use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::{add_test_friend, create_test_model, send_key};
 

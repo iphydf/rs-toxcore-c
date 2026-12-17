@@ -1,9 +1,10 @@
 use std::sync::mpsc;
 use std::time::Duration;
 use tempfile::TempDir;
+use tox_client::io::spawn_io_worker;
+use tox_client::msg::{IOAction, IOEvent, ToxAction};
 use toxcore::types::{FileControl, FileId, PublicKey};
-use toxxi::io::spawn_io_worker;
-use toxxi::msg::{IOAction, IOEvent, Msg, ToxAction};
+use toxxi::msg::Msg;
 
 const FRIEND: PublicKey = PublicKey([1; 32]);
 const OTHER: PublicKey = PublicKey([2; 32]);

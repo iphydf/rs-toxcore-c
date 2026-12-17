@@ -1,8 +1,10 @@
+load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy", "rust_library", "rust_test", "rustfmt_test")
 load("//rs-toxcore-c/linter:defs.bzl", "rust_tokstyle")
+load("//tools/app:defs.bzl", "app")
 
 COMMON_DEPS = [
-    "//rs-toxcore-c:tox_sync",
+    "//rs-toxcore-c/client:tox_client",
     "//rs-toxcore-c:toxcore",
     "@crates//:ratatui",
     "@crates//:crossterm",
@@ -11,13 +13,9 @@ COMMON_DEPS = [
     "@crates//:unicode-segmentation",
     "@crates//:clap",
     "@crates//:directories",
-    "@crates//:chrono",
-    "@crates//:chrono-tz",
     "@crates//:serde",
     "@crates//:serde_json",
-    "@crates//:reqwest",
     "@crates//:ring",
-    "@crates//:regex",
     "@crates//:rand",
     "@crates//:tokio",
     "@crates//:resvg",
@@ -26,6 +24,7 @@ COMMON_DEPS = [
 ]
 
 TEST_DEPS = [
+    "@crates//:chrono",
     "@crates//:insta",
     "@crates//:proptest",
     "@crates//:tempfile",
@@ -82,6 +81,18 @@ TEST_SRCS = glob(
     for src in TEST_SRCS
 ]
 
+py_test(
+    name = "closed_terminal_test",
+    size = "medium",
+    srcs = ["tests/closed_terminal_test.py"],
+    args = ["$(rootpath :toxxi)"],
+    data = [":toxxi"],
+    tags = [
+        "block-network",
+        "no-cross",
+    ],
+)
+
 BENCH_SRCS = glob(["benches/*.rs"])
 
 [
@@ -91,6 +102,7 @@ BENCH_SRCS = glob(["benches/*.rs"])
         edition = "2024",
         deps = COMMON_DEPS + [
             ":toxxi_lib",
+            "@crates//:chrono",
             "@crates//:criterion",
         ],
     )
@@ -124,4 +136,11 @@ rust_tokstyle(
 rustfmt_test(
     name = "rustfmt",
     targets = RUST_TARGETS,
+)
+
+app(
+    name = "app",
+    linux = ":toxxi",
+    macos = ":toxxi",
+    windows = ":toxxi",
 )

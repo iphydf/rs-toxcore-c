@@ -1,7 +1,9 @@
+use tox_client::model::WindowId;
+use tox_client::msg::{Cmd, ToxAction, ToxEvent};
 use toxcore::tox::{Connection, FriendMessageId};
 use toxcore::types::PublicKey;
-use toxxi::model::{Model, WindowId};
-use toxxi::msg::{Cmd, Msg, ToxAction, ToxEvent};
+use toxxi::model::{Model, Windows};
+use toxxi::msg::Msg;
 use toxxi::update::{handle_enter, update};
 use toxxi_testing::{add_test_friend, create_test_model};
 

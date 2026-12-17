@@ -1,9 +1,11 @@
+use std::net::{Ipv4Addr, TcpListener};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use toxxi::utils::Tell;
+use tox_client::utils::Tell;
+use toxxi::model::{Model, UiState, Windows};
 
 #[macro_export]
 macro_rules! tlog {
@@ -12,24 +14,44 @@ macro_rules! tlog {
     };
 }
 
-use toxxi::app::{AppContext, TICK_RATE};
-use toxxi::config::Config;
-use toxxi::model::{DomainState, Model, WindowId};
-use toxxi::msg::{AppCmd, Cmd, Msg, SystemEvent, ToxAction, ToxEvent};
+use tox_client::call_bridge::Media;
+use tox_client::config::Config;
+use tox_client::model::{DomainState, WindowId};
+use tox_client::msg::{AppCmd, Cmd, SystemEvent, ToxAction, ToxEvent};
+use tox_client::runtime::{Runtime, TICK_RATE};
+use tox_client::worker;
+use toxxi::app::AppContext;
+use toxxi::msg::Msg;
 use toxxi::update::{handle_enter, update};
-use toxxi::worker;
 
 use toxcore::tox::{Address, Connection, DhtId, Options as ToxOptions, Tox};
 use toxcore::types::{LogLevel, Port};
 
-// Assign each test process a disjoint port range and allocate ports
-// monotonically to avoid collisions across parallel tests.
 const FIRST_PORT: u16 = 20000;
 const PORTS_PER_PROCESS: u16 = 40;
-const PROCESS_RANGES: u32 = 1000;
-static NEXT_PORT: LazyLock<AtomicU16> = LazyLock::new(|| {
-    let range = (std::process::id() % PROCESS_RANGES) as u16;
-    AtomicU16::new(FIRST_PORT + range * PORTS_PER_PROCESS)
+
+/// Assign each test process a disjoint port range and allocate ports
+/// monotonically to avoid collisions across parallel tests.
+struct Ports {
+    /// Listens on the first port of the range, so other test processes take
+    /// another range. We can't use process IDs for this. In Bazel's sandbox,
+    /// parallel tests have the same IDs.
+    _claim: TcpListener,
+    next: AtomicU16,
+    end: u16,
+}
+
+static PORTS: LazyLock<Ports> = LazyLock::new(|| {
+    (FIRST_PORT..=u16::MAX - PORTS_PER_PROCESS)
+        .step_by(usize::from(PORTS_PER_PROCESS))
+        .find_map(|first| {
+            Some(Ports {
+                _claim: TcpListener::bind((Ipv4Addr::UNSPECIFIED, first)).ok()?,
+                next: AtomicU16::new(first + 1),
+                end: first + PORTS_PER_PROCESS,
+            })
+        })
+        .expect("other processes use all port ranges")
 });
 
 pub fn find_free_ports(count: usize) -> Vec<u16> {
@@ -37,8 +59,8 @@ pub fn find_free_ports(count: usize) -> Vec<u16> {
     let mut ports = Vec::new();
     let mut toxes = Vec::new();
     while ports.len() < count {
-        let port = NEXT_PORT.fetch_add(1, Ordering::Relaxed);
-        assert!(port < u16::MAX, "no free ports left");
+        let port = PORTS.next.fetch_add(1, Ordering::Relaxed);
+        assert!(port < PORTS.end, "no free ports left");
         let mut opts = ToxOptions::new().unwrap();
         opts.set_start_port(Port(port));
         opts.set_end_port(Port(port));
@@ -71,6 +93,11 @@ pub struct TestClient {
 
 impl TestClient {
     pub fn new(id: usize, port: u16, start_time: Instant) -> Self {
+        Self::with_media(id, port, start_time, Media::default())
+    }
+
+    /// Makes a client that takes calls with `media`.
+    pub fn with_media(id: usize, port: u16, start_time: Instant, media: Media) -> Self {
         let temp_dir = TempDir::new().unwrap();
         let savedata_path = Some(temp_dir.path().join("savedata.tox"));
 
@@ -98,7 +125,7 @@ impl TestClient {
             }
         }
 
-        let mut model = Model::new(domain, config.clone(), config.clone());
+        let mut model = Model::new(domain, config.clone(), config.clone(), UiState::new());
 
         model.reconcile(vec![], initial_state.groups, initial_state.conferences);
 
@@ -107,16 +134,19 @@ impl TestClient {
         let (tx_io, rx_io) = mpsc::channel();
 
         let tox_handle = worker::spawn_tox(
-            tx_msg.clone(),
-            tx_io.clone(),
-            rx_tox_action,
+            worker::Channels {
+                tx: tx_msg.clone(),
+                tx_io: tx_io.clone(),
+                actions: rx_tox_action,
+            },
             savedata_path.clone(),
             &model.config,
             vec![],
             temp_dir.path().to_path_buf(),
+            media,
         );
 
-        let _io_handle = toxxi::io::spawn_io_worker(
+        let _io_handle = tox_client::io::spawn_io_worker(
             tx_msg.clone(),
             tx_tox_action.clone(),
             rx_io,
@@ -125,11 +155,9 @@ impl TestClient {
         );
 
         let ctx = AppContext {
-            tx_tox_action,
-            tox_handle,
+            runtime: Runtime::new(tx_tox_action, tx_io, tox_handle),
             savedata_path,
             config_dir: temp_dir.path().to_path_buf(),
-            tx_io,
             screenshots_dir: temp_dir.path().join("screenshots"),
         };
 
@@ -228,8 +256,8 @@ impl TestClient {
                         self,
                         "[CLIENT {} GROUP INVITE] friend={}, data={}, name={}",
                         self.id,
-                        toxxi::utils::short_key(f),
-                        toxxi::utils::encode_hex(data),
+                        tox_client::utils::short_key(f),
+                        tox_client::utils::encode_hex(data),
                         name
                     )
                 }
@@ -242,9 +270,9 @@ impl TestClient {
                         self,
                         "[CLIENT {} CONF INVITE] friend={}, kind={:?}, cookie={}",
                         self.id,
-                        toxxi::utils::short_key(f),
+                        tox_client::utils::short_key(f),
                         kind,
-                        toxxi::utils::encode_hex(cookie)
+                        tox_client::utils::encode_hex(cookie)
                     )
                 }
                 Msg::Tox(ToxEvent::FriendStatus(f, s)) => {
@@ -252,7 +280,7 @@ impl TestClient {
                         self,
                         "[CLIENT {} FRIEND {} STATUS] {:?}",
                         self.id,
-                        toxxi::utils::short_key(f),
+                        tox_client::utils::short_key(f),
                         s
                     )
                 }
@@ -261,7 +289,7 @@ impl TestClient {
                         self,
                         "[CLIENT {} FILE RECV] friend={}, file={}, kind={}, size={}, name={}",
                         self.id,
-                        toxxi::utils::short_key(f),
+                        tox_client::utils::short_key(f),
                         fn_id,
                         kind.0,
                         size,
@@ -273,7 +301,7 @@ impl TestClient {
                         self,
                         "[CLIENT {} CHUNK REQ] friend={}, file={}, pos={}, len={}",
                         self.id,
-                        toxxi::utils::short_key(f),
+                        tox_client::utils::short_key(f),
                         file_id,
                         pos,
                         len
@@ -284,13 +312,13 @@ impl TestClient {
                         self,
                         "[CLIENT {} CHUNK SENT] friend={}, file={}, pos={}, len={}",
                         self.id,
-                        toxxi::utils::short_key(f),
+                        tox_client::utils::short_key(f),
                         file_id,
                         pos,
                         len
                     )
                 }
-                Msg::IO(toxxi::msg::IOEvent::FileStarted(_, file_id, path, size)) => {
+                Msg::IO(tox_client::msg::IOEvent::FileStarted(_, file_id, path, size)) => {
                     tlog!(
                         self,
                         "[CLIENT {} IO START] file={}, path={}, size={}",
@@ -300,7 +328,7 @@ impl TestClient {
                         size
                     )
                 }
-                Msg::IO(toxxi::msg::IOEvent::FileChunkRead(_, file_id, pos, len)) => {
+                Msg::IO(tox_client::msg::IOEvent::FileChunkRead(_, file_id, pos, len)) => {
                     tlog!(
                         self,
                         "[CLIENT {} IO READ] file={}, pos={}, len={}",
@@ -310,7 +338,7 @@ impl TestClient {
                         len
                     )
                 }
-                Msg::IO(toxxi::msg::IOEvent::FileChunkWritten(_, file_id, pos, len)) => {
+                Msg::IO(tox_client::msg::IOEvent::FileChunkWritten(_, file_id, pos, len)) => {
                     tlog!(
                         self,
                         "[CLIENT {} IO WRITE] file={}, pos={}, len={}",
@@ -320,7 +348,7 @@ impl TestClient {
                         len
                     )
                 }
-                Msg::IO(toxxi::msg::IOEvent::FileError(_, file_id, err)) => {
+                Msg::IO(tox_client::msg::IOEvent::FileError(_, file_id, err)) => {
                     tlog!(
                         self,
                         "[CLIENT {} IO ERROR] file={}, err={}",
@@ -329,7 +357,7 @@ impl TestClient {
                         err
                     )
                 }
-                Msg::IO(toxxi::msg::IOEvent::FileFinished(_, file_id, _)) => {
+                Msg::IO(tox_client::msg::IOEvent::FileFinished(_, file_id, _)) => {
                     tlog!(self, "[CLIENT {} IO FINISH] file={}", self.id, file_id)
                 }
                 Msg::Tox(_) | Msg::Input(_) | Msg::IO(_) | Msg::System(_) => {}
@@ -353,7 +381,7 @@ impl TestClient {
 
         if self.should_quit {
             toxxi::model::save_state(&self.ctx.config_dir, &self.model).expect("saving the state");
-            toxxi::config::save_config(&self.ctx.config_dir, &self.model.saved_config)
+            tox_client::config::save_config(&self.ctx.config_dir, &self.model.saved_config)
                 .expect("saving the config");
         }
 
@@ -403,18 +431,24 @@ pub struct TestHarness {
 /// fails.
 impl Drop for TestClient {
     fn drop(&mut self) {
-        self.ctx.tx_tox_action.tell(ToxAction::Shutdown);
+        self.ctx.runtime.stop();
     }
 }
 
 impl TestHarness {
     pub fn new(count: usize) -> Self {
+        Self::with_media((0..count).map(|_| Media::default()).collect())
+    }
+
+    /// Makes a client for each media. A client with media takes calls itself.
+    pub fn with_media(media: Vec<Media>) -> Self {
+        let count = media.len();
         eprintln!("Creating TestHarness with {} clients", count);
         let start_time = Instant::now();
         let ports = find_free_ports(count);
         let mut clients = Vec::new();
-        for (i, &port) in ports.iter().enumerate().take(count) {
-            clients.push(TestClient::new(i, port, start_time));
+        for (i, (&port, media)) in ports.iter().zip(media).enumerate() {
+            clients.push(TestClient::with_media(i, port, start_time, media));
         }
         Self {
             clients,
@@ -451,15 +485,11 @@ impl TestHarness {
                 i,
                 c0_port
             );
-            self.clients[i]
-                .ctx
-                .tx_tox_action
-                .send(ToxAction::Bootstrap(
-                    "127.0.0.1".to_owned(),
-                    c0_port,
-                    dht_id,
-                ))
-                .unwrap();
+            self.clients[i].ctx.runtime.send(ToxAction::Bootstrap(
+                "127.0.0.1".to_owned(),
+                c0_port,
+                dht_id,
+            ));
         }
 
         tlog!(self, "Waiting for DHT online status...");
@@ -482,9 +512,8 @@ impl TestHarness {
                 tlog!(self, "Client {} adding Client {} ({})", i, j, friend_id);
                 self.clients[i]
                     .ctx
-                    .tx_tox_action
-                    .send(ToxAction::AddFriend(friend_id, "Test".to_owned()))
-                    .unwrap();
+                    .runtime
+                    .send(ToxAction::AddFriend(friend_id, "Test".to_owned()));
             }
         }
 

@@ -191,6 +191,7 @@ fn shown(content: &Content) -> Option<(Kind, String, String)> {
         | Content::InviteToChat { .. }
         | Content::ChatJoined { .. }
         | Content::PushEndpoint { .. }
+        | Content::DeviceInfo { .. }
         | Content::Unknown { .. } => None,
     }
 }

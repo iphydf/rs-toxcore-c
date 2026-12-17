@@ -1,14 +1,15 @@
 use std::{env, fs};
 use toxcore::tox::{Address, ConferenceNumber, Connection, GroupNumber, UserStatus};
+use toxxi::model::{UiState, Windows, save_state};
 use toxxi_testing::create_test_model;
 
-use toxcore::types::{ConferenceId, GroupChatId, MessageType, PublicKey};
-use toxxi::config::Config;
-use toxxi::model::{
+use tox_client::config::Config;
+use tox_client::model::{
     ConferenceReconcileInfo, ConsoleMessageType, GroupReconcileInfo, MAX_CONSOLE_MESSAGES,
-    MessageContent, MessageStatus, TransferStatus, WindowId, save_state,
+    MessageContent, MessageStatus, TransferStatus, WindowId,
 };
-use toxxi::utils::decode_hex;
+use tox_client::utils::decode_hex;
+use toxcore::types::{ConferenceId, GroupChatId, MessageType, PublicKey};
 
 #[test]
 fn test_window_navigation() {
@@ -21,22 +22,24 @@ fn test_window_navigation() {
     let pk2 = PublicKey([2u8; 32]);
     model.domain.friends.insert(
         pk1,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Friend 1".to_string(),
             public_key: Some(pk1),
             status_message: "".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
     model.domain.friends.insert(
         pk2,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Friend 2".to_string(),
             public_key: Some(pk2),
             status_message: "".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -83,12 +86,13 @@ fn test_unread_count() {
     let pk1 = PublicKey([1u8; 32]);
     model.domain.friends.insert(
         pk1,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Friend 1".to_string(),
             public_key: Some(pk1),
             status_message: "".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -141,12 +145,13 @@ fn test_friend_message_attribution() {
     let pk1 = PublicKey([1u8; 32]);
     model.domain.friends.insert(
         pk1,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Friend 1".to_string(),
             public_key: Some(pk1),
             status_message: "".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -193,8 +198,8 @@ fn test_load_or_initialize_profile_switch() {
     let addr1 = Address([1u8; 38]);
     let addr2 = Address([2u8; 38]);
 
-    let model1 = toxxi::model::initialize_model(
-        toxxi::model::ToxSelfInfo {
+    let model1 = tox_client::model::initialize_model(
+        tox_client::model::ToxSelfInfo {
             tox_id: addr1,
             name: "P1".to_string(),
             status_msg: "S1".to_string(),
@@ -205,12 +210,13 @@ fn test_load_or_initialize_profile_switch() {
         vec![],
         config.clone(),
         config.clone(),
+        UiState::new(),
     );
     save_state(&temp_dir, &model1).unwrap();
 
     let model2 = toxxi::model::load_or_initialize(
         &temp_dir,
-        toxxi::model::ToxSelfInfo {
+        tox_client::model::ToxSelfInfo {
             tox_id: addr2,
             name: "P2".to_string(),
             status_msg: "S2".to_string(),
@@ -240,20 +246,21 @@ fn test_load_or_initialize_new_nospam() {
 
     let config = Config::default();
     let pk = PublicKey([1u8; 32]);
-    let self_info = |nospam| toxxi::model::ToxSelfInfo {
+    let self_info = |nospam| tox_client::model::ToxSelfInfo {
         tox_id: Address::from_public_key(pk, nospam),
         name: "P".to_string(),
         status_msg: "S".to_string(),
         status_type: UserStatus::None,
     };
 
-    let mut model = toxxi::model::initialize_model(
+    let mut model = tox_client::model::initialize_model(
         self_info(1),
         vec![],
         vec![],
         vec![],
         config.clone(),
         config.clone(),
+        UiState::new(),
     );
     model.ui.input_history.push("/nospam".to_string());
     save_state(&temp_dir, &model).unwrap();
@@ -289,7 +296,7 @@ fn test_load_corrupt_state() {
 
     let model = toxxi::model::load_or_initialize(
         &temp_dir,
-        toxxi::model::ToxSelfInfo {
+        tox_client::model::ToxSelfInfo {
             tox_id: addr,
             name: "P".to_string(),
             status_msg: "S".to_string(),
@@ -338,8 +345,8 @@ fn test_initialize_model_preserves_default_names() {
         title: Some("".to_string()),
     }];
 
-    let model = toxxi::model::initialize_model(
-        toxxi::model::ToxSelfInfo {
+    let model = tox_client::model::initialize_model(
+        tox_client::model::ToxSelfInfo {
             tox_id: addr,
             name: "Self".to_string(),
             status_msg: "Status".to_string(),
@@ -350,6 +357,7 @@ fn test_initialize_model_preserves_default_names() {
         conferences,
         config.clone(),
         config,
+        UiState::new(),
     );
 
     // Check that unnamed chats show Tox numbers but keep no name.
@@ -367,7 +375,7 @@ fn test_initialize_model_preserves_default_names() {
 #[test]
 fn test_file_transfer_speed_calculation() {
     use std::time::{Duration, Instant};
-    use toxxi::model::FileTransferProgress;
+    use tox_client::model::FileTransferProgress;
 
     let mut progress = FileTransferProgress {
         filename: "test.bin".to_string(),
@@ -393,7 +401,7 @@ fn test_file_transfer_speed_calculation() {
 
 #[test]
 fn test_formatting_utils() {
-    use toxxi::utils::{format_duration, format_size, format_speed};
+    use tox_client::utils::{format_duration, format_size, format_speed};
 
     assert_eq!(format_size(500), "500 B");
     assert_eq!(format_size(1024), "1.0 KB");

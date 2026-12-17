@@ -24,7 +24,7 @@
           "label": "hi"
         }
       ],
-      "name": "ours waits until the home sends it",
+      "name": "outgoing message stays pending until home sends it",
       "view": [
         { "kind": "text", "mine": true, "state": "pending", "text": "hi" }
       ]
@@ -49,7 +49,7 @@
           "time": 1
         }
       ],
-      "name": "ours is sent when the home sends it",
+      "name": "outgoing message becomes sent after home sends it",
       "view": [{ "kind": "text", "mine": true, "state": "sent", "text": "hi" }]
     },
     {
@@ -79,7 +79,7 @@
           "time": 2
         }
       ],
-      "name": "ours is delivered when the friend has it",
+      "name": "outgoing message becomes delivered after friend receipt",
       "view": [
         { "kind": "text", "mine": true, "state": "delivered", "text": "hi" }
       ]
@@ -102,7 +102,7 @@
           "label": "hi"
         }
       ],
-      "name": "theirs is received",
+      "name": "incoming message shows as received",
       "view": [
         { "kind": "text", "mine": false, "state": "received", "text": "hi" }
       ]
@@ -132,7 +132,7 @@
           "time": 1
         }
       ],
-      "name": "ours that the home refused fails, with its reason",
+      "name": "refused outgoing message fails with reason",
       "view": [
         {
           "kind": "text",
@@ -163,7 +163,7 @@
           "label": "cat"
         }
       ],
-      "name": "our file waits until the home sends it",
+      "name": "outgoing file stays pending until home sends it",
       "view": [
         { "kind": "file", "mine": true, "state": "pending", "text": "cat.png" }
       ]
@@ -200,7 +200,7 @@
           "time": 1
         }
       ],
-      "name": "our file that the home refused fails, with its reason",
+      "name": "refused outgoing file fails with reason",
       "view": [
         {
           "kind": "file",
@@ -233,7 +233,7 @@
           "time": 1
         }
       ],
-      "name": "ours in a group is sent when the home sends it",
+      "name": "outgoing group message becomes sent after home sends it",
       "view": [{ "kind": "text", "mine": true, "state": "sent", "text": "hi" }]
     },
     {
@@ -263,7 +263,7 @@
           "time": 1
         }
       ],
-      "name": "ours in a group that the home refused fails, with its reason",
+      "name": "refused outgoing group message fails with reason",
       "view": [
         {
           "kind": "text",
@@ -308,7 +308,7 @@
           "time": 1
         }
       ],
-      "name": "our file in a group that the home refused fails, with its reason",
+      "name": "refused outgoing group file fails with reason",
       "view": [
         {
           "kind": "file",
@@ -342,7 +342,7 @@
       "held": [
         "0707070707070707070707070707070707070707070707070707070707070707"
       ],
-      "name": "our file stays pending on the device that holds it, until the home sends it",
+      "name": "held outgoing file stays pending until home sends it",
       "view": [
         { "kind": "file", "mine": true, "state": "pending", "text": "cat.png" }
       ]
@@ -383,7 +383,7 @@
       "held": [
         "0707070707070707070707070707070707070707070707070707070707070707"
       ],
-      "name": "our file is delivered once the home sent all of it",
+      "name": "outgoing friend file becomes delivered after completion",
       "view": [
         {
           "kind": "file",
@@ -431,7 +431,7 @@
       "held": [
         "0707070707070707070707070707070707070707070707070707070707070707"
       ],
-      "name": "our file in a group is sent once the home shared all of it",
+      "name": "outgoing group file becomes sent after completion",
       "view": [
         { "kind": "file", "mine": true, "state": "sent", "text": "cat.png" }
       ]

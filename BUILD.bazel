@@ -1,7 +1,10 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rust_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy", "rust_library", "rust_test", "rustfmt_test")
 load("@rules_rust_bindgen//:defs.bzl", "rust_bindgen")
 load("//rs-toxcore-c/linter:defs.bzl", "rust_tokstyle")
+load("//tools/project:conformance.bzl", "sync_conformance_test")
+
+sync_conformance_test(local_dir = "sync/conformance")
 
 cc_library(
     name = "tox_wrapper",
@@ -25,6 +28,11 @@ rust_bindgen(
         "--allowlist-var=TOXAV_.*",
     ],
     cc_lib = ":tox_wrapper",
+    clang_flags = select({
+        "//tools/config:android-arm64": ["--target=aarch64-linux-android26"],
+        "//tools/config:android-armv7": ["--target=armv7a-linux-androideabi26"],
+        "//conditions:default": [],
+    }),
     header = "toxcore/src/wrapper.h",
 )
 
@@ -95,6 +103,26 @@ rust_test(
         ":toxcore",
         "//rs-toxcore-c/tox-proto",
         "@crates//:serde_json",
+    ],
+)
+
+rust_binary(
+    name = "tox_sync_scale",
+    srcs = ["sync/tests/scale_bench.rs"],
+    edition = "2024",
+    deps = [
+        ":tox_sync",
+        ":toxcore",
+    ],
+)
+
+rust_binary(
+    name = "tox_sync_migrate",
+    srcs = ["sync/tools/migrate_read_marks.rs"],
+    edition = "2024",
+    deps = [
+        ":tox_sync",
+        ":toxcore",
     ],
 )
 

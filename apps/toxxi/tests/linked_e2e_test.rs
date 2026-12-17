@@ -1,7 +1,7 @@
 use std::time::Duration;
+use tox_client::model::{MessageContent, MessageStatus, WindowId};
+use tox_client::msg::ToxAction;
 use toxcore::tox::Connection;
-use toxxi::model::{MessageContent, MessageStatus, WindowId};
-use toxxi::msg::ToxAction;
 use toxxi_testing::tester::{TestClient, TestHarness, find_free_ports};
 
 /// Returns a home with a friend, and a third toxxi linked to the account of the
@@ -49,15 +49,11 @@ async fn home_and_friend() -> TestHarness {
 fn add_device(h: &mut TestHarness) {
     let port = find_free_ports(1)[0];
     let device = TestClient::new(2, port, h.start_time);
-    device
-        .ctx
-        .tx_tox_action
-        .send(ToxAction::Bootstrap(
-            "127.0.0.1".to_owned(),
-            h.clients[0].port,
-            h.clients[0].dht_id,
-        ))
-        .unwrap();
+    device.ctx.runtime.send(ToxAction::Bootstrap(
+        "127.0.0.1".to_owned(),
+        h.clients[0].port,
+        h.clients[0].dht_id,
+    ));
     h.clients.push(device);
 }
 
@@ -130,7 +126,7 @@ async fn a_linked_toxxi_sends_through_the_home() {
     h.clients[2].cmd("hello from the device").await;
     h.clients[2].cmd("/nick Renamed").await;
 
-    let said = |conv: Option<&toxxi::model::Conversation>| {
+    let said = |conv: Option<&tox_client::model::Conversation>| {
         conv.and_then(|conv| {
             conv.messages
                 .iter()
@@ -214,7 +210,7 @@ async fn a_linked_toxxi_makes_and_joins_chats_through_the_home() {
     .expect("the friend didn't make a group");
     let club = group_named(&h.clients[1], "Club").unwrap();
     h.clients[1].set_active_window_by_id(club);
-    let home_key = toxxi::utils::short_key(&home);
+    let home_key = tox_client::utils::short_key(&home);
     h.clients[1].cmd(&format!("/group invite {home_key}")).await;
     h.wait_for(
         |clients| !clients[2].model.domain.pending_items.is_empty(),

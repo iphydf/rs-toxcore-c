@@ -7,7 +7,7 @@ use toxcore::types::PublicKey;
 
 use crate::event::{Content, EventId, GraphId};
 use crate::fact::Facts;
-use crate::protocol::{Features, SessionMessage};
+use crate::protocol::{Features, HeadsDigest, ReadMark, SessionMessage};
 use crate::session;
 use crate::store::EventStore;
 
@@ -29,7 +29,23 @@ pub struct Replica {
     below: HashSet<EventId>,
     // We asked for these parents by ID in this session.
     wanted: HashSet<EventId>,
+    // The digest of each graph in the `Summary` we sent this session.
+    sent: HashMap<GraphId, HeadsDigest>,
+    // The graphs and heads we still lack after the `Summary` from the home.
+    behind: Option<Behind>,
     live: Facts,
+    // Monotonic read-up-to marks per graph, preserved across reconnects.
+    read: HashMap<GraphId, (u64, EventId)>,
+}
+
+/// Graphs and heads a device still needs to match the home at session start.
+#[derive(Default)]
+struct Behind {
+    // Graphs with a different digest in the `Summary` from the home. A graph
+    // leaves once the home sends `Heads` for it.
+    graphs: HashSet<GraphId>,
+    // Heads named by the home that are missing here.
+    heads: HashSet<EventId>,
 }
 
 impl Replica {
@@ -42,7 +58,10 @@ impl Replica {
             asking: HashMap::new(),
             below: HashSet::new(),
             wanted: HashSet::new(),
+            sent: HashMap::new(),
+            behind: None,
             live: Facts::default(),
+            read: HashMap::new(),
         }
     }
 
@@ -51,8 +70,34 @@ impl Replica {
         self.session
     }
 
+    /// Return true once this device has all that the home had at session start
+    /// and no request is open.
+    pub fn caught_up(&self) -> bool {
+        self.session
+            && self.asking.is_empty()
+            && self
+                .behind
+                .as_ref()
+                .is_some_and(|behind| behind.graphs.is_empty() && behind.heads.is_empty())
+    }
+
     pub fn live(&self) -> &Facts {
         &self.live
+    }
+
+    pub fn read_marks(&self) -> &HashMap<GraphId, (u64, EventId)> {
+        &self.read
+    }
+
+    /// Advances the local read mark for `mark.graph` and returns a `Read`
+    /// message for the home if it advanced during a session.
+    pub fn mark_read(&mut self, mark: ReadMark) -> Vec<SessionMessage> {
+        let advanced = session::merge_read(&[mark], &mut self.read);
+        if self.session && !advanced.is_empty() {
+            session::read_batches(advanced)
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn hello() -> SessionMessage {
@@ -70,6 +115,8 @@ impl Replica {
         self.asking.clear();
         self.below.clear();
         self.wanted.clear();
+        self.sent.clear();
+        self.behind = None;
     }
 
     /// Asks for the page before the oldest events we have of a conversation.
@@ -154,7 +201,8 @@ impl Replica {
     }
 
     /// Processes an incoming message from the home device, inserts received
-    /// events into `store`, and returns outgoing replies.
+    /// events into `store`, and returns outgoing replies. The replies confirm
+    /// the received events, so send them only after saving the events.
     #[cfg_attr(tokstyle, tokstyle::pure)]
     pub fn received(
         &mut self,
@@ -172,7 +220,18 @@ impl Replica {
             // summary exchange alone will not trigger gap requests.
             let mut graphs: Vec<GraphId> = store.heads().map(|(graph, _)| *graph).collect();
             graphs.sort_by_key(|graph| graph.0);
-            let mut replies = vec![session::summary(store)];
+            let summary = session::summary(store);
+            if let SessionMessage::Summary(sent) = &summary {
+                self.sent = sent.iter().copied().collect();
+            }
+            let mut replies = vec![summary];
+            let mut marks: Vec<ReadMark> = self
+                .read
+                .iter()
+                .map(|(&graph, &(rank, event))| ReadMark { graph, rank, event })
+                .collect();
+            marks.sort_by_key(|m| m.graph.0);
+            replies.extend(session::read_batches(marks));
             for graph in graphs {
                 replies.extend(self.next(store, graph, false));
             }
@@ -190,9 +249,35 @@ impl Replica {
                 self.live.update(facts);
                 Vec::new()
             }
+            SessionMessage::Read(marks) => {
+                let _ = session::merge_read(&marks, &mut self.read);
+                Vec::new()
+            }
+            SessionMessage::Summary(ref theirs) => {
+                // The home answers our `Summary` with `Heads` for graphs that
+                // differ.
+                self.behind = Some(Behind {
+                    graphs: theirs
+                        .iter()
+                        .filter(|(graph, digest)| self.sent.get(graph) != Some(digest))
+                        .map(|(graph, _)| *graph)
+                        .collect(),
+                    heads: HashSet::new(),
+                });
+                session::answer(store, &message)
+            }
+            SessionMessage::Heads {
+                graph, ref heads, ..
+            } => {
+                if let Some(behind) = &mut self.behind {
+                    behind.graphs.remove(&graph);
+                    behind
+                        .heads
+                        .extend(heads.iter().filter(|head| !store.contains(head)));
+                }
+                session::answer(store, &message)
+            }
             message @ (SessionMessage::Hello { .. }
-            | SessionMessage::Summary(_)
-            | SessionMessage::Heads { .. }
             | SessionMessage::Want(_)
             | SessionMessage::History { .. }
             | SessionMessage::WantBlob(_)
@@ -219,8 +304,17 @@ impl Replica {
         }
         let ended: HashSet<EventId> = events.iter().map(|bytes| EventId::of(bytes)).collect();
         self.asking.retain(|_, end| !ended.contains(end));
+        if let Some(behind) = &mut self.behind {
+            behind.heads.retain(|head| !store.contains(head));
+        }
         let mut replies = Vec::new();
         for graph in came {
+            // Heads confirm the events to the home. It doesn't push confirmed
+            // events.
+            replies.push(SessionMessage::Heads {
+                graph,
+                heads: store.heads_of(&graph).to_vec(),
+            });
             replies.extend(self.next(store, graph, grew.contains(&graph)));
         }
         replies
@@ -238,7 +332,12 @@ impl Replica {
             return Vec::new();
         }
         let Some(gap) = self.gap(store, &graph) else {
-            if grown && graph != self.account && self.paged.insert(graph) {
+            if grown
+                && graph != self.account
+                && !self.sent.contains_key(&graph)
+                && !store.frontier(&graph).is_empty()
+                && self.paged.insert(graph)
+            {
                 let heads = store.heads_of(&graph).to_vec();
                 return self.history(store, graph, heads, HISTORY_PAGE);
             }
@@ -271,7 +370,28 @@ impl Replica {
             .filter(|parent| !self.wanted.contains(parent))
             .collect();
         if parents.is_empty() {
-            return self.history(store, graph, new, session::MAX_HISTORY);
+            let new_ranks: Vec<u64> = new
+                .iter()
+                .filter_map(|id| store.get(id).map(|e| e.rank))
+                .collect();
+            let limit = match (new_ranks.iter().copied().min(), new_ranks.iter().copied().max()) {
+                (Some(min_new), Some(max_new)) => {
+                    match store
+                        .heads_of(&graph)
+                        .iter()
+                        .filter_map(|h| store.get(h).map(|e| e.rank))
+                        .filter(|&r| r < min_new)
+                        .max()
+                    {
+                        Some(below) if max_new > below + 1 => {
+                            (max_new - below - 1).min(session::MAX_HISTORY)
+                        }
+                        _ => session::MAX_HISTORY,
+                    }
+                }
+                _ => session::MAX_HISTORY,
+            };
+            return self.history(store, graph, new, limit);
         }
         self.wanted.extend(&parents);
         self.ask(store, graph, &by_id, session::want(parents))

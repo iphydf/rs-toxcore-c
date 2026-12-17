@@ -1,7 +1,8 @@
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::{MessageContent, WindowId};
 use toxcore::tox::{ConferenceNumber, GroupNumber};
 use toxcore::types::MessageType;
-use toxxi::model::{MessageContent, Model, WindowId};
+use toxxi::model::{Model, Windows};
 use toxxi::ui::draw;
 use toxxi_testing::create_test_model;
 

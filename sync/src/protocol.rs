@@ -22,17 +22,9 @@ pub struct Features(u64);
 impl Features {
     pub const NONE: Self = Self(0);
     pub const ACCOUNT_SYNC: Self = Self(1);
-    /// Indicates the home device accepts events it cannot execute and responds
-    /// with `Content::Refused`. Older home devices drop rejected events along
-    /// with subsequent device events.
-    pub const REFUSALS: Self = Self(2);
 
     pub fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
-    }
-
-    pub const fn with(self, other: Self) -> Self {
-        Self(self.0 | other.0)
     }
 }
 
@@ -64,6 +56,14 @@ pub enum CallAction {
     HangUp = 1,
     #[tox(catch_all)]
     Unknown { discriminant: u32, data: Vec<u8> },
+}
+
+/// A monotonic read marker for a single graph. Merged by `max (rank, event)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToxProto)]
+pub struct ReadMark {
+    pub graph: GraphId,
+    pub rank: u64,
+    pub event: EventId,
 }
 
 /// Variant discriminants are the tags on the wire.
@@ -103,6 +103,8 @@ pub enum SessionMessage {
         friend: PublicKey,
         action: CallAction,
     } = 9,
+    /// Monotonic read-up-to marks, merged by `max (rank, event)` per graph.
+    Read(Vec<ReadMark>) = 10,
     /// Unrecognized message variant from a newer protocol version (ignored).
     #[tox(catch_all)]
     Unknown {
@@ -137,7 +139,8 @@ impl SessionMessage {
             | Self::WantBlob(_)
             | Self::NoBlob(_)
             | Self::Facts { .. }
-            | Self::Call { .. }) => Some(message),
+            | Self::Call { .. }
+            | Self::Read(_)) => Some(message),
         })
     }
 }

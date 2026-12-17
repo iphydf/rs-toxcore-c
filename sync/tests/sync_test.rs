@@ -179,3 +179,150 @@ fn test_a_message_this_version_doesnt_know_is_skipped_however_deep() {
     bytes.push(0x00);
     assert_eq!(SessionMessage::decode(&bytes).unwrap(), None);
 }
+
+#[test]
+fn test_read_marks_merge_monotonically_and_sync_over_session() {
+    use std::collections::HashMap;
+    use tox_sync::event::EventId;
+    use tox_sync::protocol::ReadMark;
+    use tox_sync::session;
+
+    let chat = GraphId::friend(&ALICE, &BOB);
+    let m1 = ReadMark {
+        graph: chat,
+        rank: 10,
+        event: EventId([1; 32]),
+    };
+    let m2 = ReadMark {
+        graph: chat,
+        rank: 10,
+        event: EventId([2; 32]),
+    };
+    let stale = ReadMark {
+        graph: chat,
+        rank: 9,
+        event: EventId([9; 32]),
+    };
+
+    let mut map = HashMap::new();
+    assert_eq!(session::merge_read(&[m1], &mut map), vec![m1]);
+    assert!(session::merge_read(&[stale], &mut map).is_empty());
+    assert_eq!(session::merge_read(&[m2], &mut map), vec![m2]);
+    assert_eq!(map.get(&chat), Some(&(10, EventId([2; 32]))));
+
+    // Replica sends current read marks on Hello and live on mark_read.
+    let mut store = EventStore::default();
+    let mut replica = Replica::new(DEVICE, &ALICE);
+    assert!(replica.mark_read(m1).is_empty()); // outside session
+    let on_hello = replica.received(&mut store, SessionMessage::hello(Features::ACCOUNT_SYNC));
+    assert!(
+        on_hello
+            .iter()
+            .any(|m| matches!(m, SessionMessage::Read(ms) if ms == &[m1]))
+    );
+    assert!(replica.mark_read(stale).is_empty());
+    assert_eq!(replica.mark_read(m2), vec![SessionMessage::Read(vec![m2])]);
+}
+
+#[test]
+fn test_strip_account_read_up_to_preserves_state_and_extracts_marks() {
+    use tox_sync::event::EventId;
+    use tox_sync::migrate::strip_account_read_up_to;
+    use tox_sync::protocol::ReadMark;
+
+    let account = GraphId::account(&ALICE);
+    let chat = GraphId::friend(&ALICE, &BOB);
+    let mut store = EventStore::default();
+    let mut raw_records = Vec::new();
+
+    let (_, b0) = store.create(
+        account,
+        ALICE,
+        10,
+        Content::WantFriend {
+            pk: BOB,
+            request_message: None,
+            nospam: None,
+        },
+    );
+    raw_records.push(b0);
+
+    let (invite, b1) = store.create(
+        account,
+        ALICE,
+        20,
+        Content::ChatInvite {
+            from: BOB,
+            kind: ChatKind::Group,
+            name: "Group".to_owned(),
+            invite: vec![7, 8],
+        },
+    );
+    raw_records.push(b1);
+
+    // Interleave 50 ReadUpTo events into $account.
+    let mut last_chat_ev = EventId([0; 32]);
+    for i in 0..50u64 {
+        let (cid, cb) = store.create(
+            chat,
+            BOB,
+            100 + i as i64,
+            Content::Notice {
+                text: format!("msg {i}"),
+            },
+        );
+        raw_records.push(cb);
+        last_chat_ev = cid;
+        let (_, rb) = store.create(
+            account,
+            DEVICE,
+            100 + i as i64,
+            Content::ReadUpTo {
+                graph: chat,
+                rank: i,
+                event: cid,
+            },
+        );
+        raw_records.push(rb);
+    }
+
+    // Answer the invite AFTER the stripped ReadUpTo events.
+    let (_, b2) = store.create(
+        account,
+        DEVICE,
+        200,
+        Content::AnswerInvite {
+            invite,
+            join: true,
+            password: Some("pw".to_owned()),
+        },
+    );
+    raw_records.push(b2);
+
+    let before = AccountState::of(&store, &account);
+    let migrated = strip_account_read_up_to(&raw_records, &account);
+
+    assert_eq!(migrated.stripped_read_events, 50);
+    assert_eq!(migrated.kept_account_events, 3);
+    assert_eq!(
+        migrated.read_marks,
+        vec![ReadMark {
+            graph: chat,
+            rank: 49,
+            event: last_chat_ev,
+        }]
+    );
+
+    let mut new_store = EventStore::default();
+    for rec in &migrated.records {
+        new_store.insert(rec).unwrap();
+    }
+    let after = AccountState::of(&new_store, &account);
+
+    assert!(after.read.is_empty());
+    assert_eq!(before.friends.len(), after.friends.len());
+    assert_eq!(before.friends[&BOB].wanted, after.friends[&BOB].wanted);
+    let new_invite = migrated.id_map[&invite];
+    assert_eq!(after.invites[&new_invite].password.as_deref(), Some("pw"));
+    assert_eq!(new_store.graph(&chat).len(), 50);
+}

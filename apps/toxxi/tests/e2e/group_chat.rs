@@ -1,5 +1,5 @@
 use std::time::Duration;
-use toxxi::model::{PendingItem, WindowId};
+use tox_client::model::{PendingItem, WindowId};
 use toxxi_testing::tester::TestHarness;
 use toxxi_testing::tlog;
 
@@ -51,7 +51,7 @@ pub async fn run(h: &mut TestHarness) {
         .unwrap();
 
     tlog!(h, "Alice inviting Bob to group...");
-    let bob = toxxi::utils::short_key(&bob_address.public_key());
+    let bob = tox_client::utils::short_key(&bob_address.public_key());
     h.clients[0].cmd(&format!("/group invite {}", bob)).await;
 
     tlog!(h, "Bob waiting for invite...");

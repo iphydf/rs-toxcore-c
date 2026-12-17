@@ -6,6 +6,7 @@ edition.workspace = true
 clap.workspace = true
 hex.workspace = true
 nodes.workspace = true
+rand.workspace = true
 tokio.workspace = true
 toxcore.workspace = true
 tracing.workspace = true

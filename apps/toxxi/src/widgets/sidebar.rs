@@ -1,10 +1,10 @@
-use crate::model::WindowId;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Modifier, Style},
     widgets::{Block, Borders, List, ListItem, ListState, StatefulWidget, Widget},
 };
+use tox_client::model::WindowId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContactStatus {

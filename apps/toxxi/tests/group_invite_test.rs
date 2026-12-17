@@ -1,10 +1,11 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
+use tox_client::config::Config;
+use tox_client::msg::{LogSeverity, SystemEvent, ToxAction, ToxEvent};
+use tox_client::worker;
 use toxcore::types::PublicKey;
-use toxxi::config::Config;
-use toxxi::msg::{LogSeverity, Msg, SystemEvent, ToxAction, ToxEvent};
-use toxxi::worker;
+use toxxi::msg::Msg;
 
 /// Tox can't send an invite to a friend who isn't online.
 #[tokio::test]
@@ -18,13 +19,16 @@ async fn an_invite_that_fails_says_so() {
     let (tx_tox_action, rx_tox_action) = mpsc::channel();
     let (tx_io, _rx_io) = mpsc::channel();
     let handle = worker::spawn_tox(
-        tx_msg,
-        tx_io,
-        rx_tox_action,
+        worker::Channels {
+            tx: tx_msg,
+            tx_io,
+            actions: rx_tox_action,
+        },
         Some(temp_dir.path().join("savedata.tox")),
         &config,
         vec![],
         temp_dir.path().to_path_buf(),
+        tox_client::call_bridge::Media::default(),
     );
     let friend = PublicKey([7; 32]);
     for action in [

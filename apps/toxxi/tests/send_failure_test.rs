@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
+use tox_client::model::{MessageStatus, WindowId};
 use toxcore::types::{GroupChatId, PublicKey};
-use toxxi::model::{MessageStatus, WindowId};
 use toxxi_testing::tester::{TestClient, find_free_ports};
 
 /// A chat that's still open after its friend is gone, e.g. after a device deleted

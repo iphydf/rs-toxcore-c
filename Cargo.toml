@@ -4,9 +4,10 @@ members = [
     "apps/echobot",
     "apps/groupbot",
     "apps/nodes",
+    "apps/rtox",
     "apps/toxxi",
-    "apps/toxxi/android",
     "apps/toxxi/testing",
+    "client",
     "sync",
     "tox-proto",
     "tox-proto-derive",
@@ -20,6 +21,7 @@ edition = "2024"
 
 [workspace.dependencies]
 nodes = { path = "apps/nodes" }
+tox-client = { path = "client" }
 tox-proto = { path = "tox-proto" }
 tox-proto-derive = { path = "tox-proto-derive" }
 tox-sync = { path = "sync" }

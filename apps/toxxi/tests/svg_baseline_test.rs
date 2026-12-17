@@ -3,15 +3,16 @@ use ratatui::backend::TestBackend;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
+use tox_client::config::Config;
+use tox_client::model::{
+    Conversation, DomainState, FriendInfo, InternalMessageId, Message, MessageContent,
+    MessageStatus, PeerId, PeerInfo, WindowId,
+};
+use tox_client::time::FakeTimeProvider;
 use toxcore::tox::{Connection, UserStatus};
 use toxcore::types::{Address, GroupChatId, GroupRole, MessageType, PublicKey};
-use toxxi::config::Config;
 use toxxi::export::buffer_to_svg;
-use toxxi::model::{
-    Conversation, DomainState, FriendInfo, InternalMessageId, Message, MessageContent,
-    MessageStatus, Model, PeerId, PeerInfo, WindowId,
-};
-use toxxi::time::FakeTimeProvider;
+use toxxi::model::{Model, UiState};
 use toxxi::ui;
 use unicode_width::UnicodeWidthStr;
 
@@ -70,6 +71,7 @@ fn test_svg_full_ui_baseline() {
             status_message: "Toxic as always".to_string(),
             connection: Connection::Udp,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -81,8 +83,8 @@ fn test_svg_full_ui_baseline() {
     domain.conversations = conversations;
 
     let fake_time = Arc::new(FakeTimeProvider::new(Instant::now(), SystemTime::now()));
-    let mut model =
-        Model::new(domain, Config::default(), Config::default()).with_time_provider(fake_time);
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new())
+        .with_time_provider(fake_time);
 
     model.ui.window_ids = vec![
         WindowId::Console,

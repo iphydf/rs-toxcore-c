@@ -1,7 +1,8 @@
 use crossterm::event::{KeyCode, KeyModifiers};
+use tox_client::model::{ConsoleMessageType, WindowId};
+use tox_client::msg::{Cmd, ToxAction};
 use toxcore::types::PublicKey;
-use toxxi::model::{ConsoleMessageType, WindowId};
-use toxxi::msg::{Cmd, ToxAction};
+use toxxi::model::Windows;
 use toxxi_testing::{add_test_friend, create_test_model, send_key};
 
 fn get_text(input: &toxxi::widgets::InputBoxState) -> String {
@@ -130,7 +131,7 @@ fn a_blocked_string_isnt_sent_with_msg() {
 
     let line = format!(
         "/msg {} my password is hunter2",
-        toxxi::utils::short_key(&pk)
+        tox_client::utils::short_key(&pk)
     );
     let cmds = toxxi::update::handle_enter(&mut model, &line);
 

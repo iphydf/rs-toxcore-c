@@ -1,10 +1,10 @@
 use super::friend_arg;
 use crate::completion::{complete_friends, complete_people};
-use crate::model::{MessageContent, WindowId};
-use crate::msg::{Cmd, ToxAction};
-use crate::utils::parse_address;
+use crate::model::Windows;
+use tox_client::model::{MessageContent, WindowId};
+use tox_client::msg::{Cmd, ToxAction};
 use toxcore::tox::Connection;
-use toxcore::types::{MessageType, PublicKey};
+use toxcore::types::MessageType;
 
 use super::CommandDef;
 
@@ -65,7 +65,7 @@ pub const COMMANDS: &[CommandDef] = &[
                     format!("Friend {}", info.name),
                     format!("  Status: {}", info.status_message),
                     format!("  Conn:   {}", conn_str),
-                    format!("  PK:     {}", crate::utils::encode_hex(&pk.0)),
+                    format!("  PK:     {}", tox_client::utils::encode_hex(&pk.0)),
                 ];
                 model.add_info_message(MessageContent::List(list));
             }
@@ -148,7 +148,7 @@ pub const COMMANDS: &[CommandDef] = &[
                     };
                     list.push(format!(
                         "[{}] {} ({}) - {}",
-                        crate::utils::short_key(pk),
+                        tox_client::utils::short_key(pk),
                         info.name,
                         status_str,
                         info.status_message
@@ -168,18 +168,13 @@ pub const COMMANDS: &[CommandDef] = &[
         exec: |model, args| {
             if args.len() >= 2 && args[0] == "add" {
                 let tox_id = args[1];
-                // A bare public key cannot receive a friend request. Add
-                // directly when the remote peer already has this account as a
-                // friend.
-                if let Some(key) = crate::utils::parse_hex(tox_id) {
-                    model.add_status_message(MessageContent::Text(format!(
-                        "Added {tox_id} without a friend request: they come online once they \
-                         have you as a friend too."
-                    )));
-                    return vec![Cmd::Tox(ToxAction::AcceptFriend(PublicKey(key)))];
-                }
-                let address = match parse_address(tox_id) {
-                    Ok(address) => address,
+                let msg = if args.len() > 2 {
+                    args[2..].join(" ")
+                } else {
+                    "Hello".to_owned()
+                };
+                let action = match tox_client::update::add_friend(tox_id, msg.clone()) {
+                    Ok(action) => action,
                     Err(problem) => {
                         model.add_error_message(MessageContent::Text(format!(
                             "Not a Tox ID: {problem}"
@@ -187,16 +182,16 @@ pub const COMMANDS: &[CommandDef] = &[
                         return vec![];
                     }
                 };
-                let msg = if args.len() > 2 {
-                    args[2..].join(" ")
+                let status = if matches!(action, ToxAction::AcceptFriend(_)) {
+                    format!(
+                        "Added {tox_id} without a friend request: they come online once they \
+                         have you as a friend too."
+                    )
                 } else {
-                    "Hello".to_owned()
+                    format!("Sent friend request to {} with message: {}", tox_id, msg)
                 };
-                model.add_status_message(MessageContent::Text(format!(
-                    "Sent friend request to {} with message: {}",
-                    tox_id, msg
-                )));
-                vec![Cmd::Tox(ToxAction::AddFriend(address, msg))]
+                model.add_status_message(MessageContent::Text(status));
+                vec![Cmd::Tox(action)]
             } else if args.len() >= 2 && args[0] == "remove" {
                 let Some(pk) = friend_arg(model, args[1]) else {
                     return vec![];
@@ -204,7 +199,7 @@ pub const COMMANDS: &[CommandDef] = &[
                 model.add_status_message(MessageContent::Text(format!(
                     "Removed friend {} with public key: {}",
                     model.friend_name(&pk),
-                    crate::utils::encode_hex(&pk.0)
+                    tox_client::utils::encode_hex(&pk.0)
                 )));
                 model.remove_friend(pk)
             } else {

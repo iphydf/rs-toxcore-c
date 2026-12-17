@@ -3,12 +3,13 @@
 //! Every client runs them, so that all clients show chats alike.
 
 use serde_json::{Value as J, json};
+use tox_client::model::{FriendInfo, MessageContent, MessageStatus, WindowId};
+use tox_client::sync::event::{Content, EventId};
+use tox_client::utils::{decode_hex, parse_hex};
 use toxcore::tox::Connection;
 use toxcore::types::{GroupChatId, PublicKey};
-use toxxi::model::{FriendInfo, MessageContent, MessageStatus, Model, WindowId};
-use toxxi::sync::event::{Content, EventId};
+use toxxi::model::Model;
 use toxxi::ui::shown_status;
-use toxxi::utils::{decode_hex, parse_hex};
 use toxxi::widgets::MessageStatus as WidgetStatus;
 use toxxi_testing::network::model;
 
@@ -30,6 +31,7 @@ fn opened(file: &J, case: &J) -> (Model, WindowId) {
                 status_message: String::new(),
                 connection: Connection::Udp,
                 is_typing: false,
+                last_online: None,
             },
         );
         WindowId::Friend(pk)

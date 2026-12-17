@@ -130,6 +130,9 @@ pub enum Value {
     SelfKey(PublicKey) = 18,
     /// None for no avatar.
     Avatar(Option<BlobId>) = 19,
+    /// Time a friend was last online, in ms since the epoch. Only for friends
+    /// that are offline.
+    LastOnline(u64) = 20,
     /// Unrecognized variant from a newer protocol version, preserved verbatim.
     #[tox(catch_all)]
     Unknown {
@@ -151,6 +154,7 @@ pub fn is_kept(subject: &Subject, value: &Value) -> bool {
                     | Value::Present(_)
                     | Value::Call(_)
                     | Value::CallRelay(_)
+                    | Value::LastOnline(_)
             )
             | (Subject::Friend(_), Value::Status(_))
     )
@@ -208,6 +212,90 @@ impl Facts {
         self.find(subject, |value| match value {
             Value::Name(name) => Some(name.as_str()),
             Value::StatusMessage(_)
+            | Value::Status(_)
+            | Value::Connection(_)
+            | Value::Typing(_)
+            | Value::Topic(_)
+            | Value::Role(_)
+            | Value::Privacy(_)
+            | Value::PeerLimit(_)
+            | Value::Password(_)
+            | Value::TopicLock(_)
+            | Value::VoiceState(_)
+            | Value::Joined(_)
+            | Value::SelfName(_)
+            | Value::Present(_)
+            | Value::Address(_)
+            | Value::Call(_)
+            | Value::CallRelay(_)
+            | Value::SelfKey(_)
+            | Value::Avatar(_)
+            | Value::LastOnline(_)
+            | Value::Unknown { .. } => None,
+        })
+    }
+
+    pub fn call(&self, subject: &Subject) -> Option<&CallState> {
+        self.find(subject, |value| match value {
+            Value::Call(state) => Some(state),
+            Value::Name(_)
+            | Value::StatusMessage(_)
+            | Value::Status(_)
+            | Value::Connection(_)
+            | Value::Typing(_)
+            | Value::Topic(_)
+            | Value::Role(_)
+            | Value::Privacy(_)
+            | Value::PeerLimit(_)
+            | Value::Password(_)
+            | Value::TopicLock(_)
+            | Value::VoiceState(_)
+            | Value::Joined(_)
+            | Value::SelfName(_)
+            | Value::Present(_)
+            | Value::Address(_)
+            | Value::CallRelay(_)
+            | Value::SelfKey(_)
+            | Value::Avatar(_)
+            | Value::LastOnline(_)
+            | Value::Unknown { .. } => None,
+        })
+    }
+
+    /// Returns how `subject` is connected, if the facts say.
+    pub fn connection(&self, subject: &Subject) -> Option<&Connection> {
+        self.find(subject, |value| match value {
+            Value::Connection(connection) => Some(connection),
+            Value::Name(_)
+            | Value::StatusMessage(_)
+            | Value::Status(_)
+            | Value::Typing(_)
+            | Value::Topic(_)
+            | Value::Role(_)
+            | Value::Privacy(_)
+            | Value::PeerLimit(_)
+            | Value::Password(_)
+            | Value::TopicLock(_)
+            | Value::VoiceState(_)
+            | Value::Joined(_)
+            | Value::SelfName(_)
+            | Value::Present(_)
+            | Value::Address(_)
+            | Value::Call(_)
+            | Value::CallRelay(_)
+            | Value::SelfKey(_)
+            | Value::Avatar(_)
+            | Value::LastOnline(_)
+            | Value::Unknown { .. } => None,
+        })
+    }
+
+    /// Returns when `subject` was last online, in ms since the epoch.
+    pub fn last_online(&self, subject: &Subject) -> Option<u64> {
+        self.find(subject, |value| match value {
+            Value::LastOnline(time) => Some(*time),
+            Value::Name(_)
+            | Value::StatusMessage(_)
             | Value::Status(_)
             | Value::Connection(_)
             | Value::Typing(_)

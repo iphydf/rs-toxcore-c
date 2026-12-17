@@ -11,6 +11,7 @@ rust_binary(
         "//rs-toxcore-c/apps/nodes",
         "@crates//:clap",
         "@crates//:hex",
+        "@crates//:rand",
         "@crates//:tokio",
         "@crates//:tracing",
         "@crates//:tracing-subscriber",

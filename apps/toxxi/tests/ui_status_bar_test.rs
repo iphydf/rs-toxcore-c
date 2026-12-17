@@ -1,7 +1,8 @@
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::{PendingItem, WindowId};
 use toxcore::tox::Connection;
 use toxcore::types::{MessageType, PublicKey};
-use toxxi::model::{PendingItem, WindowId};
+use toxxi::model::Windows;
 use toxxi::ui::draw;
 use toxxi_testing::create_test_model;
 
@@ -43,22 +44,24 @@ fn test_status_bar_unread_notifications() {
 
     model.domain.friends.insert(
         pk1,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Friend 1".to_string(),
             public_key: Some(pk1),
             status_message: "".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
     model.domain.friends.insert(
         pk2,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Friend 2".to_string(),
             public_key: Some(pk2),
             status_message: "".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 

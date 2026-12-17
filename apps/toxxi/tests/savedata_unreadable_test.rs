@@ -1,5 +1,5 @@
 use tempfile::TempDir;
-use toxxi::worker::get_initial_state;
+use tox_client::worker::get_initial_state;
 
 /// A profile that's there but can't be read isn't replaced by a new one,
 /// which would be saved over it and lose the Tox ID for good.

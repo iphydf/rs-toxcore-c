@@ -1,9 +1,10 @@
-use toxcore::types::{FileId, MessageType, PublicKey};
-use toxxi::model::{
+use tox_client::model::{
     FileTransferProgress, InternalMessageId, MessageStatus, TransferStatus, WindowId,
 };
-use toxxi::msg::{Cmd, IOAction, IOEvent, Msg};
-use toxxi::sync::event::{Content, Event};
+use tox_client::msg::{Cmd, IOAction, IOEvent};
+use tox_client::sync::event::{Content, Event};
+use toxcore::types::{FileId, MessageType, PublicKey};
+use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::TestContext;
 
@@ -30,12 +31,12 @@ fn test_file_transfer_status_persistence() {
 
     {
         let conv = model.domain.conversations.get_mut(&win_id).unwrap();
-        conv.messages.push(toxxi::model::Message {
+        conv.messages.push(tox_client::model::Message {
             internal_id,
             sender: "Alice".to_string(),
             sender_pk: Some(friend_pk),
             is_self: false,
-            content: toxxi::model::MessageContent::FileTransfer {
+            content: tox_client::model::MessageContent::FileTransfer {
                 file_id: Some(file_id),
                 name: "test.txt".to_string(),
                 size: 1024,
@@ -89,12 +90,12 @@ fn test_file_transfer_status_persistence() {
     let err_file_id = FileId([3u8; 32]);
     {
         let conv = model.domain.conversations.get_mut(&win_id).unwrap();
-        conv.messages.push(toxxi::model::Message {
+        conv.messages.push(tox_client::model::Message {
             internal_id: err_internal_id,
             sender: "Alice".to_string(),
             sender_pk: Some(friend_pk),
             is_self: false,
-            content: toxxi::model::MessageContent::FileTransfer {
+            content: tox_client::model::MessageContent::FileTransfer {
                 file_id: Some(err_file_id),
                 name: "error.txt".to_string(),
                 size: 1024,

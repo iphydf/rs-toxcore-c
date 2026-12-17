@@ -1,0 +1,120 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy", "rust_library", "rust_test", "rustfmt_test")
+load("//rs-toxcore-c/linter:defs.bzl", "rust_tokstyle")
+load("//third_party/blinc:defs.bzl", "blinc_android_apk")
+load("//tools/app:defs.bzl", "app")
+
+COMMON_DEPS = [
+    "//rs-toxcore-c/client:tox_client",
+    "//rs-toxcore-c:toxcore",
+    "@crates//:blinc_animation",
+    "@crates//:blinc_app",
+    "@crates//:blinc_core",
+    "@crates//:blinc_icons",
+    "@crates//:blinc_layout",
+    "@crates//:blinc_theme",
+    "@crates//:chrono",
+    "@crates//:image",
+    "@crates//:qrcode",
+    "@crates//:sha2",
+    "@crates//:tokio",
+] + select({
+    "//tools/config:android": [
+        "@crates//:android-activity",
+        "@crates//:android_logger",
+        "@crates//:blinc_platform_android",
+        "@crates//:jni",
+        "@crates//:log",
+        "@crates//:ndk",
+        "@crates//:tracing",
+        "@crates//:tracing-subscriber",
+    ],
+    "//conditions:default": [
+        "@crates//:cpal",
+        "@crates//:directories",
+    ],
+}) + select({
+    "//tools/config:linux": ["@crates//:v4l"],
+    "//conditions:default": [],
+})
+
+LIB_SRCS = glob(
+    ["src/**/*.rs"],
+    exclude = ["src/main.rs"],
+)
+
+rust_library(
+    name = "rtox_lib",
+    srcs = LIB_SRCS,
+    crate_name = "rtox",
+    edition = "2024",
+    deps = COMMON_DEPS,
+)
+
+rust_binary(
+    name = "rtox",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    deps = COMMON_DEPS + [":rtox_lib"],
+)
+
+blinc_android_apk(
+    name = "apk",
+    srcs = LIB_SRCS,
+    out = "rtox.apk",
+    crate_name = "rtox",
+    min_sdk = 28,
+    package = "chat.tox.rtox",
+    target_sdk = 35,
+    version_code = 1,
+    version_name = "0.1.0",
+    deps = COMMON_DEPS,
+)
+
+TEST_SRCS = glob(["tests/*.rs"])
+
+[
+    rust_test(
+        name = src.replace("tests/", "").replace(".rs", "").replace("_", "-"),
+        srcs = [src],
+        crate_root = src,
+        edition = "2024",
+        deps = COMMON_DEPS + [
+            ":rtox_lib",
+            "@crates//:tempfile",
+        ],
+    )
+    for src in TEST_SRCS
+]
+
+RUST_TARGETS = [
+    ":rtox",
+    ":rtox_lib",
+] + [
+    ":" + src.replace("tests/", "").replace(".rs", "").replace("_", "-")
+    for src in TEST_SRCS
+]
+
+rust_clippy(
+    name = "clippy",
+    testonly = True,
+    deps = RUST_TARGETS,
+)
+
+rust_tokstyle(
+    name = "tokstyle",
+    testonly = True,
+    deps = RUST_TARGETS,
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = RUST_TARGETS,
+)
+
+app(
+    name = "app",
+    android = ":apk",
+    linux = ":rtox",
+    macos = ":rtox",
+    windows = ":rtox",
+)

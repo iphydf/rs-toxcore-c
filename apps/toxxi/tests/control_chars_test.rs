@@ -1,7 +1,9 @@
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::WindowId;
+use tox_client::msg::ToxEvent;
 use toxcore::types::{MessageType, PublicKey};
-use toxxi::model::WindowId;
-use toxxi::msg::{Msg, ToxEvent};
+use toxxi::model::Windows;
+use toxxi::msg::Msg;
 use toxxi::ui::draw;
 use toxxi::update::update;
 use toxxi_testing::{add_test_friend, create_test_model};

@@ -2,11 +2,11 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, Ke
 use ratatui::{Terminal, backend::TestBackend};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
+use tox_client::time::FakeTimeProvider;
 use toxcore::tox::Connection;
 use toxcore::types::{MessageType, PublicKey};
-use toxxi::model::{InputMode, Model};
+use toxxi::model::{InputMode, Model, Windows};
 use toxxi::msg::Msg;
-use toxxi::time::FakeTimeProvider;
 use toxxi::ui::draw;
 use toxxi::update::update;
 use toxxi_testing::{self as testing, buffer_to_string, configure_insta};
@@ -48,12 +48,13 @@ fn test_ui_chat_interaction_snapshot() {
 
     model.domain.friends.insert(
         pk,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Alice".to_string(),
             public_key: Some(pk),
             status_message: "Happy".to_string(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.add_friend_message(pk, MessageType::Normal, "Hello there!".to_string());
@@ -85,12 +86,13 @@ fn test_ui_input_lorem_ipsum_snapshot() {
 
     model.domain.friends.insert(
         pk,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Bob".to_string(),
             public_key: Some(pk),
             status_message: "Reading".to_string(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk);
@@ -138,12 +140,13 @@ fn test_ui_multiline_mode_snapshot() {
 
     model.domain.friends.insert(
         pk,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Bob".to_string(),
             public_key: Some(pk),
             status_message: "Reading".to_string(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk);
@@ -206,12 +209,13 @@ fn test_ui_multiple_friends_snapshot() {
     let pk_bob = PublicKey([1u8; 32]);
     model.domain.friends.insert(
         pk_bob,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Bob".to_string(),
             public_key: Some(pk_bob),
             status_message: "".to_string(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk_bob);
@@ -220,12 +224,13 @@ fn test_ui_multiple_friends_snapshot() {
     let pk_charlie = PublicKey([2u8; 32]);
     model.domain.friends.insert(
         pk_charlie,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Charlie".to_string(),
             public_key: Some(pk_charlie),
             status_message: "Busy".to_string(),
             connection: Connection::Udp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk_charlie);
@@ -234,12 +239,13 @@ fn test_ui_multiple_friends_snapshot() {
     let pk_dave = PublicKey([3u8; 32]);
     model.domain.friends.insert(
         pk_dave,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Dave".to_string(),
             public_key: Some(pk_dave),
             status_message: "".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk_dave);
@@ -248,12 +254,13 @@ fn test_ui_multiple_friends_snapshot() {
     let pk_eve = PublicKey([4u8; 32]);
     model.domain.friends.insert(
         pk_eve,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Eve".to_string(),
             public_key: Some(pk_eve),
             status_message: "".to_string(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk_eve);
@@ -262,12 +269,13 @@ fn test_ui_multiple_friends_snapshot() {
     let pk_frank = PublicKey([5u8; 32]);
     model.domain.friends.insert(
         pk_frank,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Frank".to_string(),
             public_key: Some(pk_frank),
             status_message: "".to_string(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk_frank);
@@ -378,12 +386,13 @@ fn test_ui_command_menu_popup_snapshot() {
 
     model.domain.friends.insert(
         pk,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Alice".to_string(),
             public_key: Some(pk),
             status_message: "Happy".to_string(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk);
@@ -427,12 +436,13 @@ fn test_ui_popup_completion_position_snapshot() {
     let pk = PublicKey([1u8; 32]);
     model.domain.friends.insert(
         pk,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Alice".to_string(),
             public_key: Some(pk),
             status_message: "Happy".to_string(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk);

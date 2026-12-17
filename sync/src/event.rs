@@ -83,6 +83,15 @@ pub enum ChatId {
     Conference(ConferenceId) = 1,
 }
 
+/// An account that a client holds. `account` is the key of its home, and `home`
+/// is true if the client is that home.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, ToxProto)]
+pub struct HeldAccount {
+    pub account: PublicKey,
+    pub name: String,
+    pub home: bool,
+}
+
 /// Kind of chat that a `ChatId` refers to.
 #[derive(Debug, Clone, PartialEq, Eq, ToxProto)]
 #[repr(u8)]
@@ -352,61 +361,25 @@ pub enum Content {
         url: String,
         key: Vec<u8>,
         auth: Vec<u8>,
+        /// The home encrypts a `Preview` instead of an empty message.
+        #[tox(default)]
+        preview: bool,
     } = 83,
+    /// Describes `device`: the client `app`, the `host` (device name of a phone,
+    /// host name of a computer), the `os` and the `accounts` the client holds.
+    DeviceInfo {
+        device: PublicKey,
+        app: String,
+        host: String,
+        os: String,
+        accounts: Vec<HeldAccount>,
+    } = 84,
     /// From a newer version: stored and passed on, but not understood.
     #[tox(catch_all)]
     Unknown {
         discriminant: u32,
         data: Vec<u8>,
     },
-}
-
-impl Content {
-    /// Whether the home wakes the account's devices for this: something
-    /// arrived that a person wants to hear about.
-    pub fn wakes(&self) -> bool {
-        match self {
-            Content::Received { .. }
-            | Content::ReceivedPrivately { .. }
-            | Content::FriendRequest { .. }
-            | Content::ChatInvite { .. } => true,
-            Content::File { incoming, .. } | Content::Call { incoming, .. } => *incoming,
-            Content::Send { .. }
-            | Content::Sent { .. }
-            | Content::Delivered { .. }
-            | Content::Notice { .. }
-            | Content::FileEnded { .. }
-            | Content::FileAnswered { .. }
-            | Content::CallEnded { .. }
-            | Content::SendPrivately { .. }
-            | Content::PeerJoined { .. }
-            | Content::PeerLeft { .. }
-            | Content::PeerRenamed { .. }
-            | Content::TopicSet { .. }
-            | Content::TitleSet { .. }
-            | Content::Moderated { .. }
-            | Content::Refused { .. }
-            | Content::WantFriend { .. }
-            | Content::UnwantFriend { .. }
-            | Content::ReadUpTo { .. }
-            | Content::MergeChat { .. }
-            | Content::RelayBot { .. }
-            | Content::Fact { .. }
-            | Content::Want { .. }
-            | Content::AnswerInvite { .. }
-            | Content::InviteJoined { .. }
-            | Content::Setting { .. }
-            | Content::ClearSetting { .. }
-            | Content::Device { .. }
-            | Content::DeviceGone { .. }
-            | Content::NewChat { .. }
-            | Content::JoinChat { .. }
-            | Content::InviteToChat { .. }
-            | Content::ChatJoined { .. }
-            | Content::PushEndpoint { .. }
-            | Content::Unknown { .. } => false,
-        }
-    }
 }
 
 /// Maximum distance of an event time from the epoch in ms, either way. This is

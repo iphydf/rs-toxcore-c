@@ -1,10 +1,11 @@
 use crate::export;
-use crate::model::{self, ConsoleMessageType, Model};
+use crate::model::Model;
 use crate::ui::draw;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
+use tox_client::model::{self, ConsoleMessageType};
 
 pub fn handle_screenshot(
     model: &mut Model,

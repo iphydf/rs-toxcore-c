@@ -1,6 +1,7 @@
+use tox_client::model::{MAX_PENDING_ITEMS, PendingItem};
+use tox_client::msg::ToxEvent;
 use toxcore::types::PublicKey;
-use toxxi::model::{MAX_PENDING_ITEMS, PendingItem};
-use toxxi::msg::{Msg, ToxEvent};
+use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::create_test_model;
 

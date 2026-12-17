@@ -1,5 +1,5 @@
+use tox_client::msg::{Cmd, ToxAction};
 use toxcore::types::PublicKey;
-use toxxi::msg::{Cmd, ToxAction};
 use toxxi::update::handle_command;
 use toxxi_testing::create_test_model;
 

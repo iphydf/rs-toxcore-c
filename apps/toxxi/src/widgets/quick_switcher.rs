@@ -1,4 +1,3 @@
-use crate::model::WindowId;
 use crate::widgets::command_menu::find_fuzzy_indices;
 use crate::widgets::{InputBox, InputBoxState};
 use ratatui::{
@@ -8,6 +7,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, ListState, StatefulWidget, Widget},
 };
+use tox_client::model::WindowId;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuickSwitcherItem {

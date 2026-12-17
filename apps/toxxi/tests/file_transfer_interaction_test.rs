@@ -1,7 +1,9 @@
 use crossterm::event::{KeyCode, KeyModifiers};
+use tox_client::model::{MessageContent, TransferStatus};
+use tox_client::msg::{Cmd, IOAction, IOEvent, ToxAction, ToxEvent};
 use toxcore::types::{FileId, PublicKey};
-use toxxi::model::{MessageContent, TransferStatus, UiMode};
-use toxxi::msg::{Cmd, IOAction, IOEvent, Msg, ToxAction, ToxEvent};
+use toxxi::model::{UiMode, Windows};
+use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::{add_test_friend, create_test_model, send_key};
 
@@ -179,7 +181,7 @@ fn test_outgoing_file_transfer_hides_path() {
     let event = IOEvent::FileStarted(pk, file_id, full_path.into(), 1024);
     let _ = update(&mut model, Msg::IO(event));
 
-    let window_id = toxxi::model::WindowId::Friend(pk);
+    let window_id = tox_client::model::WindowId::Friend(pk);
     let conv = model.domain.conversations.get(&window_id).unwrap();
     let msg = conv.messages.last().unwrap();
 

@@ -329,9 +329,7 @@ pub fn buffer_to_qoi(buffer: &Buffer) -> Result<Vec<u8>, String> {
     qoi::encode_to_vec(pixmap.data(), pixmap.width(), pixmap.height()).map_err(|e| e.to_string())
 }
 
-/// Embedded emoji font for non-Android builds. Android already includes this
-/// font in `/system/fonts` (25 MB).
-#[cfg(not(target_os = "android"))]
+/// Embedded emoji font.
 const NOTO_COLOR_EMOJI: &[u8] = include_bytes!("../assets/fonts/NotoColorEmoji.ttf");
 
 fn render_svg_to_pixmap(
@@ -340,13 +338,8 @@ fn render_svg_to_pixmap(
     height: u32,
 ) -> Result<tiny_skia::Pixmap, String> {
     let mut fontdb = resvg::usvg::fontdb::Database::new();
-    #[cfg(target_os = "android")]
-    fontdb.load_fonts_dir("/system/fonts");
-    #[cfg(not(target_os = "android"))]
-    {
-        fontdb.load_system_fonts();
-        fontdb.load_font_data(NOTO_COLOR_EMOJI.to_vec());
-    }
+    fontdb.load_system_fonts();
+    fontdb.load_font_data(NOTO_COLOR_EMOJI.to_vec());
 
     fontdb.set_monospace_family("DejaVu Sans Mono");
     fontdb.set_serif_family("DejaVu Serif");

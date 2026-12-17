@@ -1,17 +1,17 @@
 use std::time::{Duration, Instant};
+use tox_client::model::WindowId;
+use tox_client::msg::{Cmd, GroupSetting, ToxAction};
+use tox_client::sync::account::{AccountState, InviteStatus};
+use tox_client::sync::event::{ChatId, Content, EventId, GraphId};
+use tox_client::sync::fact::{Connection, Subject, Value};
+use tox_client::sync::frame::{Outbox, Reassembler, SendError};
+use tox_client::sync::pairing::PairingCode;
+use tox_client::sync::protocol::SessionMessage;
+use tox_client::sync::replica::Replica;
+use tox_client::sync::store::EventStore;
 use toxcore::tox::events::Event;
 use toxcore::tox::{self, FriendNumber, Options, Tox};
 use toxcore::types::{FriendCustomPacketError, MessageType, Port, ToxError};
-use toxxi::model::WindowId;
-use toxxi::msg::{Cmd, GroupSetting, ToxAction};
-use toxxi::sync::account::{AccountState, InviteStatus};
-use toxxi::sync::event::{ChatId, Content, EventId, GraphId};
-use toxxi::sync::fact::{Connection, Subject, Value};
-use toxxi::sync::frame::{Outbox, Reassembler, SendError};
-use toxxi::sync::pairing::PairingCode;
-use toxxi::sync::protocol::SessionMessage;
-use toxxi::sync::replica::Replica;
-use toxxi::sync::store::EventStore;
 use toxxi_testing::tester::{TestClient, TestHarness, find_free_ports};
 
 fn said(client: &TestClient, text: &str) -> bool {
@@ -35,7 +35,7 @@ async fn test_devices_exchange_hello_over_tox() {
     .await
     .expect("Hello wasn't exchanged on connect");
 
-    let device = toxxi::utils::short_key(&h.clients[1].tox_id.public_key());
+    let device = tox_client::utils::short_key(&h.clients[1].tox_id.public_key());
     h.clients[0].cmd(&format!("/device allow {}", device)).await;
 
     h.wait_for(
@@ -230,7 +230,7 @@ async fn answer_new_invite(
     device: &mut Device,
     password: Option<&str>,
 ) -> EventId {
-    let home = toxxi::utils::short_key(&h.clients[0].tox_id.public_key());
+    let home = tox_client::utils::short_key(&h.clients[0].tox_id.public_key());
     h.clients[1].cmd(&format!("/group invite {}", home)).await;
     let pending = |h: &TestHarness, device: &Device| {
         device

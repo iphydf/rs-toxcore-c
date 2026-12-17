@@ -1,5 +1,6 @@
+use tox_client::model::WindowId;
 use toxcore::types::GroupChatId;
-use toxxi::model::{Model, WindowId};
+use toxxi::model::Model;
 use toxxi_testing as testing;
 
 fn create_test_model() -> Model {

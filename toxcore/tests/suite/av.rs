@@ -129,8 +129,8 @@ pub fn subtest_toxav_call(harness: &mut TestHarness) {
     assert!(received_video.load(Ordering::SeqCst), "Video not received");
 }
 
-/// Checks that if both ends hang up or call each other at the same time, the
-/// next call still works.
+/// Checks that both ends are connected if they call each other at the same time,
+/// and that the next call still works after that or after both hang up at once.
 pub fn subtest_toxav_crossed_calls(harness: &mut TestHarness) {
     println!("Running subtest_toxav_crossed_calls...");
 
@@ -214,11 +214,21 @@ pub fn subtest_toxav_crossed_calls(harness: &mut TestHarness) {
 
     hang_up(&av0, f0);
     run(&mut av0, &mut av1, settle, &|_, _| false);
+    *av0.handler_mut() = States::default();
+    *av1.handler_mut() = States::default();
     av0.call(f0, AvBitRate(48), AvBitRate(0))
         .expect("Call failed");
     av1.call(f1, AvBitRate(48), AvBitRate(0))
         .expect("Call failed");
-    run(&mut av0, &mut av1, wait, &|a, b| a.failed && b.failed);
+    run(&mut av0, &mut av1, wait, &|a, b| a.answered && b.answered);
+    run(&mut av0, &mut av1, settle, &|a, b| a.failed || b.failed);
+    for states in [av0.handler_mut(), av1.handler_mut()] {
+        assert!(states.answered, "Crossed call not connected");
+        assert!(!states.rang, "Crossed call rang");
+        assert!(!states.failed, "Crossed call failed");
+    }
+
+    hang_up(&av0, f0);
     run(&mut av0, &mut av1, settle, &|_, _| false);
     call(&mut av0, &mut av1);
 }

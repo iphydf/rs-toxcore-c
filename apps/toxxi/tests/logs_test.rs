@@ -1,6 +1,8 @@
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::WindowId;
+use tox_client::view::View;
 use toxcore::types::LogLevel;
-use toxxi::model::{Model, WindowId};
+use toxxi::model::{Model, Windows};
 use toxxi::ui::draw;
 use toxxi::widgets::MessageContent;
 use toxxi_testing::create_test_model;
@@ -16,7 +18,7 @@ fn visible_logs(model: &mut Model) -> Vec<String> {
         .position(|&w| w == WindowId::Logs)
         .unwrap();
     model.set_active_window(pos);
-    model.invalidate_full_window_cache(WindowId::Logs);
+    model.ui.redraw(WindowId::Logs);
     let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
     terminal.draw(|f| draw(f, model)).unwrap();
     model.ui.window_state[&WindowId::Logs]

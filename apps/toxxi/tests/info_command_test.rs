@@ -1,7 +1,8 @@
 use crossterm::event::{Event as CrosstermEvent, KeyCode, KeyEvent, KeyModifiers};
+use tox_client::model::{FriendInfo, PendingItem};
 use toxcore::tox::Connection;
 use toxcore::types::PublicKey;
-use toxxi::model::{FriendInfo, Model, PendingItem};
+use toxxi::model::Model;
 use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::create_test_model;
@@ -40,6 +41,7 @@ fn test_friends_command_output() {
             status_message: "Hi".to_string(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.domain.friends.insert(
@@ -50,13 +52,14 @@ fn test_friends_command_output() {
             status_message: "Busy".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 
     send_command(&mut model, "/friends");
 
     let last_msg = model.domain.console_messages.back().unwrap();
-    if let toxxi::model::MessageContent::List(lines) = &last_msg.content {
+    if let tox_client::model::MessageContent::List(lines) = &last_msg.content {
         assert!(lines[0].contains("Friend List"));
         assert!(
             lines
@@ -86,7 +89,7 @@ fn test_pending_command_output() {
     send_command(&mut model, "/pending");
 
     let last_msg = model.domain.console_messages.back().unwrap();
-    if let toxxi::model::MessageContent::List(lines) = &last_msg.content {
+    if let tox_client::model::MessageContent::List(lines) = &last_msg.content {
         assert!(lines[0].contains("Pending Items"));
         assert!(lines.iter().any(|l| l.contains("[0] Friend Request")
             && l.contains("aaaaaaaa")
@@ -103,7 +106,7 @@ fn test_pending_empty_output() {
     send_command(&mut model, "/pending");
 
     let last_msg = model.domain.console_messages.back().unwrap();
-    if let toxxi::model::MessageContent::List(lines) = &last_msg.content {
+    if let tox_client::model::MessageContent::List(lines) = &last_msg.content {
         assert!(lines.iter().any(|l| l.contains("No pending items")));
     } else {
         panic!("Expected List content");

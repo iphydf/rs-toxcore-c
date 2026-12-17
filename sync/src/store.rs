@@ -9,8 +9,10 @@ use std::path::Path;
 use toxcore::types::PublicKey;
 
 use crate::event::{Content, DecodeError, Event, EventId, GraphId};
+use crate::protocol::{ReadMark, SessionMessage};
 
 pub const EVENTS_FILE: &str = "events.log";
+pub const READ_MARKS_FILE: &str = "read_marks.bin";
 pub const MAX_EVENT: usize = 64 * 1024;
 /// Upper bound on event ranks (exclusive) so `rank + 1` fits in IEEE-754
 /// double-precision integers.
@@ -200,6 +202,29 @@ impl EventStore {
         found
     }
 
+    /// Returns whether `event` is one of `heads` or an ancestor of one.
+    pub fn reaches(&self, heads: &[EventId], event: &EventId) -> bool {
+        let Some(rank) = self.get(event).map(|e| e.rank) else {
+            return false;
+        };
+        let mut todo = heads.to_vec();
+        let mut seen = HashSet::new();
+        while let Some(id) = todo.pop() {
+            if id == *event {
+                return true;
+            }
+            // Parents have lower ranks than children. We stop below the rank of
+            // `event`.
+            if let Some(e) = self.get(&id)
+                && e.rank > rank
+                && seen.insert(id)
+            {
+                todo.extend(&e.parents);
+            }
+        }
+        false
+    }
+
     /// In the order last-writer-wins rules apply them: by rank, then ID.
     pub fn by_rank(&self, graph: &GraphId) -> Vec<(EventId, &Event)> {
         let mut ids: Vec<_> = self.graphs.get(graph).into_iter().flatten().collect();
@@ -301,4 +326,34 @@ pub fn append_log(path: &Path, records: &[Vec<u8>]) -> io::Result<()> {
         let _ = file.set_len(end);
     }
     written
+}
+
+/// Loads persisted monotonic read marks from `path` (encoded as a
+/// `SessionMessage::Read`). Returns an empty list if the file does not exist.
+pub fn read_marks_load(path: &Path) -> io::Result<Vec<ReadMark>> {
+    let data = match std::fs::read(path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    match SessionMessage::decode(&data) {
+        Ok(Some(SessionMessage::Read(marks))) => Ok(marks),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected message in read_marks file",
+        )),
+        Err(e) => Err(io::Error::new(io::ErrorKind::InvalidData, e.to_string())),
+    }
+}
+
+/// Atomically persists monotonic read marks to `path`.
+pub fn read_marks_save(path: &Path, marks: &[ReadMark]) -> io::Result<()> {
+    let data = SessionMessage::Read(marks.to_vec()).encode();
+    let tmp = path.with_extension("bin.tmp");
+    {
+        let mut file = File::create(&tmp)?;
+        file.write_all(&data)?;
+        file.sync_data()?;
+    }
+    std::fs::rename(&tmp, path)
 }

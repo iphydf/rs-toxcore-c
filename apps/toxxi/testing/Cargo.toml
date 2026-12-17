@@ -11,6 +11,7 @@ insta.workspace = true
 ratatui.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+tox-client.workspace = true
 toxcore.workspace = true
 toxxi = { path = ".." }
 unicode-width.workspace = true

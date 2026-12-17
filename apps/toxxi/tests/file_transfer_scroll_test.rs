@@ -2,14 +2,14 @@ use ratatui::{Terminal, backend::TestBackend};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
+use tox_client::config::Config;
+use tox_client::model::{
+    Conversation, DomainState, InternalMessageId, Message, MessageContent, MessageStatus, WindowId,
+};
+use tox_client::time::FakeTimeProvider;
 use toxcore::tox::{Address, UserStatus};
 use toxcore::types::{GroupChatId, GroupRole, MessageType, PublicKey};
-use toxxi::config::Config;
-use toxxi::model::{
-    Conversation, DomainState, InternalMessageId, Message, MessageContent, MessageStatus, Model,
-    WindowId,
-};
-use toxxi::time::FakeTimeProvider;
+use toxxi::model::{Model, UiState, Windows};
 use toxxi::ui::draw;
 use toxxi_testing::{buffer_to_string, configure_insta};
 
@@ -27,7 +27,8 @@ fn setup_clipping_model(trailing_messages: usize) -> (Model, GroupChatId) {
     let fixed_instant = Instant::now();
     let tp = Arc::new(FakeTimeProvider::new(fixed_instant, fixed_system_time));
 
-    let mut model = Model::new(domain, config.clone(), config).with_time_provider(tp);
+    let mut model =
+        Model::new(domain, config.clone(), config, UiState::new()).with_time_provider(tp);
 
     let group_id = GroupChatId([1u8; 32]);
     let window_id = WindowId::Group(group_id);
@@ -43,8 +44,8 @@ fn setup_clipping_model(trailing_messages: usize) -> (Model, GroupChatId) {
     };
 
     let friend_pk = PublicKey([1u8; 32]);
-    conversation.peers.push(toxxi::model::PeerInfo {
-        id: toxxi::model::PeerId(friend_pk),
+    conversation.peers.push(tox_client::model::PeerInfo {
+        id: tox_client::model::PeerId(friend_pk),
         name: "Alice".to_string(),
         role: Some(GroupRole::User),
         status: UserStatus::None,

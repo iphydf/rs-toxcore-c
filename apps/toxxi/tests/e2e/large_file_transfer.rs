@@ -14,7 +14,7 @@ pub async fn run(h: &mut TestHarness) {
         "Alice should have Charlie as friend"
     );
 
-    let charlie_to_alice = toxxi::utils::short_key(&alice_id.public_key());
+    let charlie_to_alice = tox_client::utils::short_key(&alice_id.public_key());
 
     let large_file_path = h.clients[2].temp_dir.path().join("large_e2e.bin");
     let large_file_size = 1024 * 1024;
@@ -50,7 +50,7 @@ pub async fn run(h: &mut TestHarness) {
         (*fid, progress.friend_pk)
     };
 
-    let friend = toxxi::utils::short_key(&pk);
+    let friend = tox_client::utils::short_key(&pk);
 
     h.clients[0]
         .cmd(&format!("/file accept {} {}", friend, file_id))

@@ -1,7 +1,9 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use tox_client::model::WindowId;
+use tox_client::msg::{Cmd, ToxAction, ToxEvent};
 use toxcore::types::{FileId, PublicKey};
-use toxxi::model::WindowId;
-use toxxi::msg::{Cmd, Msg, ToxAction, ToxEvent};
+use toxxi::model::Windows;
+use toxxi::msg::Msg;
 use toxxi::update::{handle_enter, update};
 use toxxi_testing::{add_test_friend, create_test_model, send_key};
 

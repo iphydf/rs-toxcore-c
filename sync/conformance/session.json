@@ -53,7 +53,7 @@
         }
       ],
       "message": "summary",
-      "name": "the same heads need no answer",
+      "name": "ignore matching heads in summary",
       "replies": [],
       "store": ["root", "next"]
     },
@@ -74,7 +74,7 @@
           ]
         }
       },
-      "name": "heads are answered with a want of those not held",
+      "name": "reply to unknown heads with want",
       "replies": [
         {
           "want": [
@@ -105,7 +105,7 @@
           "@a"
         ]
       },
-      "name": "a want is answered with the events held, as asked",
+      "name": "answer want with stored events in requested order",
       "replies": [{ "events": ["#b", "#a"] }],
       "store": ["a", "b"]
     },
@@ -181,7 +181,7 @@
           "@c65"
         ]
       },
-      "name": "a want is answered for its first 64",
+      "name": "cap want replies at 64 events",
       "replies": [
         {
           "events": [
@@ -286,7 +286,7 @@
       "message": {
         "history": { "before": ["@elsewhere"], "graph": "$chat", "limit": 10 }
       },
-      "name": "history holds only the graph asked for",
+      "name": "limit history replies to requested graph",
       "replies": [{ "events": ["#c2", "#c1", "#c0"] }],
       "role": "home",
       "store": ["c", "elsewhere"]
@@ -300,7 +300,7 @@
         }
       ],
       "message": { "hello": { "features": 1, "version": 1 } },
-      "name": "a hello needs nothing from the store",
+      "name": "hello requires no store reads",
       "replies": [],
       "store": ["held"]
     }
@@ -360,10 +360,11 @@
       ],
       "home": "%alice",
       "home_store": ["bo", "bob", "c"],
-      "name": "keeps the account whole and conversations from their latest",
+      "name": "sync full account graph and latest conversation pages",
       "steps": [
-        { "receive": { "summary": [] }, "replies": [] },
+        { "caught_up": false, "receive": { "summary": [] }, "replies": [] },
         {
+          "caught_up": true,
           "converse": "session",
           "home": [
             { "count": 100, "graph": "$chat" },
@@ -374,9 +375,14 @@
             { "count": 51, "graph": "$chat" }
           ]
         },
-        { "receive": { "events": ["#later"] }, "replies": [] },
+        {
+          "caught_up": true,
+          "receive": { "events": ["#later"] },
+          "replies": [{ "heads": { "graph": "$chat", "heads": ["@later"] } }]
+        },
         { "offline": true },
         {
+          "caught_up": false,
           "receive": { "hello": { "features": 1, "version": 1 } },
           "replies": [
             {
@@ -393,15 +399,15 @@
             }
           ]
         },
-        { "receive": { "events": ["#later"] }, "replies": [] },
         {
+          "caught_up": false,
+          "receive": { "events": ["#later"] },
+          "replies": [{ "heads": { "graph": "$chat", "heads": ["@later"] } }]
+        },
+        {
+          "caught_up": false,
           "receive": { "events": ["#newer"] },
-          "replies": [
-            {
-              "history": { "before": ["@newer"], "graph": "$chat", "limit": 50 }
-            },
-            { "want": ["@newer"] }
-          ]
+          "replies": [{ "heads": { "graph": "$chat", "heads": ["@newer"] } }]
         }
       ]
     },
@@ -418,9 +424,10 @@
       ],
       "home": "%alice",
       "home_store": ["hi"],
-      "name": "fills the gap left while offline, however long",
+      "name": "fill arbitrary offline gaps on reconnect",
       "steps": [
         {
+          "caught_up": true,
           "converse": "session",
           "home": [{ "count": 1, "graph": "$chat" }],
           "replica": [{ "count": 1, "graph": "$chat" }]
@@ -428,6 +435,7 @@
         { "offline": true },
         { "home_add": ["c"] },
         {
+          "caught_up": true,
           "converse": "session",
           "home": [{ "count": 121, "graph": "$chat" }],
           "replica": [{ "count": 121, "graph": "$chat" }]
@@ -447,15 +455,17 @@
       ],
       "home": "%alice",
       "home_store": ["hi"],
-      "name": "catches up on a new hello without going offline",
+      "name": "catch up on new hello without going offline",
       "steps": [
         {
+          "caught_up": true,
           "converse": "session",
           "home": [{ "count": 1, "graph": "$chat" }],
           "replica": [{ "count": 1, "graph": "$chat" }]
         },
         { "home_add": ["c"] },
         {
+          "caught_up": true,
           "converse": "session",
           "home": [{ "count": 4, "graph": "$chat" }],
           "replica": [{ "count": 4, "graph": "$chat" }]
@@ -512,17 +522,27 @@
       ],
       "home": "%alice",
       "home_store": ["root", "kept", "merge"],
-      "name": "a missing parent of an event that has others is asked for by ID, once",
+      "name": "request missing parent by ID once when other parents exist",
       "steps": [
         {
+          "caught_up": false,
           "receive": { "hello": { "features": 1, "version": 1 } },
           "replies": [{ "summary": [] }]
         },
         {
+          "caught_up": false,
           "receive": { "events": ["#root", "#kept", "#merge"] },
-          "replies": [{ "want": ["@lost"] }, { "want": ["@merge"] }]
+          "replies": [
+            { "heads": { "graph": "$account", "heads": ["@merge"] } },
+            { "want": ["@lost"] },
+            { "want": ["@merge"] }
+          ]
         },
-        { "receive": { "events": ["#merge"] }, "replies": [] }
+        {
+          "caught_up": false,
+          "receive": { "events": ["#merge"] },
+          "replies": [{ "heads": { "graph": "$account", "heads": ["@merge"] } }]
+        }
       ]
     },
     {
@@ -530,15 +550,18 @@
       "events": [{ "chain": "c", "count": 6 }],
       "home": "%alice",
       "home_store": ["c"],
-      "name": "more is asked only when an answer has ended",
+      "name": "wait for sentinel reply before requesting more",
       "steps": [
         {
+          "caught_up": false,
           "receive": { "hello": { "features": 1, "version": 1 } },
           "replies": [{ "summary": [] }]
         },
         {
+          "caught_up": false,
           "receive": { "events": ["#c5"] },
           "replies": [
+            { "heads": { "graph": "$account", "heads": ["@c5"] } },
             {
               "history": {
                 "before": ["@c5"],
@@ -549,10 +572,16 @@
             { "want": ["@c5"] }
           ]
         },
-        { "receive": { "events": ["#c4", "#c3"] }, "replies": [] },
         {
+          "caught_up": false,
+          "receive": { "events": ["#c4", "#c3"] },
+          "replies": [{ "heads": { "graph": "$account", "heads": ["@c5"] } }]
+        },
+        {
+          "caught_up": false,
           "receive": { "events": ["#c5"] },
           "replies": [
+            { "heads": { "graph": "$account", "heads": ["@c5"] } },
             {
               "history": {
                 "before": ["@c3"],
@@ -592,15 +621,18 @@
       ],
       "home": "%alice",
       "home_store": ["orphan"],
-      "name": "a parent that history doesn't bring is asked for by ID, once",
+      "name": "request parent missing from history by ID once",
       "steps": [
         {
+          "caught_up": false,
           "receive": { "hello": { "features": 1, "version": 1 } },
           "replies": [{ "summary": [] }]
         },
         {
+          "caught_up": false,
           "receive": { "events": ["#orphan"] },
           "replies": [
+            { "heads": { "graph": "$account", "heads": ["@orphan"] } },
             {
               "history": {
                 "before": ["@orphan"],
@@ -612,10 +644,21 @@
           ]
         },
         {
+          "caught_up": false,
           "receive": { "events": ["#orphan"] },
-          "replies": [{ "want": ["@orphan"] }, { "want": ["@gone"] }]
+          "replies": [
+            { "heads": { "graph": "$account", "heads": ["@orphan"] } },
+            { "want": ["@orphan"] },
+            { "want": ["@gone"] }
+          ]
         },
-        { "receive": { "events": ["#orphan"] }, "replies": [] }
+        {
+          "caught_up": false,
+          "receive": { "events": ["#orphan"] },
+          "replies": [
+            { "heads": { "graph": "$account", "heads": ["@orphan"] } }
+          ]
+        }
       ]
     },
     {
@@ -640,15 +683,17 @@
       ],
       "home": "%alice",
       "home_store": ["c"],
-      "name": "gets a parent further back than history goes",
+      "name": "fetch parent older than history page limit",
       "steps": [
         {
+          "caught_up": true,
           "converse": "session",
           "home": [{ "count": 600, "graph": "$account" }],
           "replica": [{ "count": 600, "graph": "$account" }]
         },
         { "home_add": ["missed", "merged"] },
         {
+          "caught_up": true,
           "converse": [{ "events": ["#merged"] }],
           "home": [{ "count": 602, "graph": "$account" }],
           "replica": [{ "count": 602, "graph": "$account" }]
@@ -667,7 +712,7 @@
       ],
       "home": "%alice",
       "home_store": ["hi"],
-      "name": "this device's events reach the home",
+      "name": "push authored device events to home",
       "steps": [
         {
           "author": {
@@ -699,6 +744,7 @@
           "push": []
         },
         {
+          "caught_up": true,
           "converse": "session",
           "home": [{ "count": 2, "graph": "$chat" }],
           "replica": [{ "count": 2, "graph": "$chat" }]
@@ -763,6 +809,7 @@
           "push": []
         },
         {
+          "caught_up": true,
           "converse": "session",
           "home": [{ "count": 4, "graph": "$chat" }],
           "replica": [{ "count": 4, "graph": "$chat" }]
@@ -780,19 +827,25 @@
       ],
       "home": "%alice",
       "home_store": ["hi"],
-      "name": "nothing is said outside a session",
+      "name": "send no messages outside a session",
       "steps": [
         {
+          "caught_up": false,
           "receive": { "hello": { "features": 0, "version": 1 } },
           "replies": []
         },
-        { "receive": { "events": ["#hi"] }, "replies": [] },
-        { "receive": { "summary": [] }, "replies": [] },
+        { "caught_up": false, "receive": { "events": ["#hi"] }, "replies": [] },
+        { "caught_up": false, "receive": { "summary": [] }, "replies": [] },
         {
+          "caught_up": false,
           "receive": { "hello": { "features": 3, "version": 1 } },
           "replies": [{ "summary": [] }]
         },
-        { "receive": { "events": ["#hi"] }, "replies": [] }
+        {
+          "caught_up": false,
+          "receive": { "events": ["#hi"] },
+          "replies": [{ "heads": { "graph": "$account", "heads": ["@hi"] } }]
+        }
       ]
     },
     {
@@ -822,15 +875,18 @@
       ],
       "home": "%alice",
       "home_store": ["bo", "bob"],
-      "name": "asks again for what it lacks when a session starts",
+      "name": "retry missing events when starting a new session",
       "steps": [
         {
+          "caught_up": false,
           "receive": { "hello": { "features": 1, "version": 1 } },
           "replies": [{ "summary": [] }]
         },
         {
+          "caught_up": false,
           "receive": { "events": ["#bob"] },
           "replies": [
+            { "heads": { "graph": "$account", "heads": ["@bob"] } },
             {
               "history": {
                 "before": ["@bob"],
@@ -843,6 +899,7 @@
         },
         { "offline": true },
         {
+          "caught_up": false,
           "receive": { "hello": { "features": 1, "version": 1 } },
           "replies": [
             {
@@ -864,9 +921,140 @@
           ]
         },
         {
+          "caught_up": true,
           "converse": "session",
           "home": [{ "count": 2, "graph": "$account" }],
           "replica": [{ "count": 2, "graph": "$account" }]
+        }
+      ]
+    },
+    {
+      "device": "%device",
+      "events": [
+        {
+          "bytes": "920396c42073119215f9ead5897516ded9094c34ba48e456c34d4f3401ec89da7e852e4606c42001010101010101010101010101010101010101010101010101010101010101019000009204a26869",
+          "content": { "notice": { "text": "hi" } },
+          "graph": "$chat",
+          "label": "hi"
+        }
+      ],
+      "home": "%alice",
+      "home_store": ["hi"],
+      "name": "stay behind until all home summary heads arrive",
+      "steps": [
+        {
+          "caught_up": false,
+          "receive": { "hello": { "features": 1, "version": 1 } },
+          "replies": [{ "summary": [] }]
+        },
+        {
+          "caught_up": false,
+          "receive": {
+            "summary": [
+              [
+                "$chat",
+                "c6d874dc663ca257b22ef442f1500e11ed9e860cedfcec733089074311a7ec09"
+              ]
+            ]
+          },
+          "replies": []
+        },
+        {
+          "caught_up": false,
+          "receive": { "heads": { "graph": "$chat", "heads": ["@hi"] } },
+          "replies": [{ "want": ["@hi"] }]
+        },
+        {
+          "caught_up": true,
+          "receive": { "events": ["#hi"] },
+          "replies": [{ "heads": { "graph": "$chat", "heads": ["@hi"] } }]
+        },
+        {
+          "caught_up": true,
+          "receive": { "events": ["#hi"] },
+          "replies": [{ "heads": { "graph": "$chat", "heads": ["@hi"] } }]
+        }
+      ]
+    },
+    {
+      "device": "%device",
+      "events": [],
+      "home": "%alice",
+      "home_store": [],
+      "name": "read marks merge monotonically and survive reconnect",
+      "steps": [
+        {
+          "mark_read": [
+            "$chat",
+            5,
+            "0202020202020202020202020202020202020202020202020202020202020202"
+          ],
+          "push": [],
+          "read": [["$chat", 5, "%bob"]]
+        },
+        {
+          "caught_up": false,
+          "read": [["$chat", 5, "%bob"]],
+          "receive": { "hello": { "features": 1, "version": 1 } },
+          "replies": [{ "read": [["$chat", 5, "%bob"]] }, { "summary": [] }]
+        },
+        {
+          "caught_up": false,
+          "read": [["$chat", 5, "%bob"]],
+          "receive": {
+            "read": [
+              [
+                "$chat",
+                4,
+                "0303030303030303030303030303030303030303030303030303030303030303"
+              ],
+              [
+                "$chat",
+                5,
+                "0101010101010101010101010101010101010101010101010101010101010101"
+              ]
+            ]
+          },
+          "replies": []
+        },
+        {
+          "caught_up": false,
+          "read": [["$chat", 5, "%device"]],
+          "receive": {
+            "read": [
+              [
+                "$chat",
+                5,
+                "0303030303030303030303030303030303030303030303030303030303030303"
+              ]
+            ]
+          },
+          "replies": []
+        },
+        {
+          "mark_read": [
+            "$chat",
+            5,
+            "0202020202020202020202020202020202020202020202020202020202020202"
+          ],
+          "push": [],
+          "read": [["$chat", 5, "%device"]]
+        },
+        {
+          "mark_read": [
+            "$chat",
+            6,
+            "0101010101010101010101010101010101010101010101010101010101010101"
+          ],
+          "push": [{ "read": [["$chat", 6, "%alice"]] }],
+          "read": [["$chat", 6, "%alice"]]
+        },
+        { "offline": true },
+        {
+          "caught_up": false,
+          "read": [["$chat", 6, "%alice"]],
+          "receive": { "hello": { "features": 1, "version": 1 } },
+          "replies": [{ "read": [["$chat", 6, "%alice"]] }, { "summary": [] }]
         }
       ]
     }

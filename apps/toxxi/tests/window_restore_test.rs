@@ -1,5 +1,6 @@
+use tox_client::model::WindowId;
 use toxcore::types::PublicKey;
-use toxxi::model::{WindowId, save_state};
+use toxxi::model::save_state;
 use toxxi_testing::start;
 
 #[test]
