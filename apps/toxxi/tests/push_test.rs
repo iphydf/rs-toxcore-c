@@ -1,15 +1,17 @@
+use tox_client::config::Config;
+use tox_client::model::{DomainState, FriendInfo};
+use tox_client::msg::{Cmd, IOAction, SystemEvent, ToxEvent};
+use tox_client::sync::account::PushEndpoint;
+use tox_client::sync::event::{Content, GraphId};
+use tox_client::sync::protocol::{Features, SessionMessage};
+use tox_client::sync::push::{Wake, body, derive, header, seal};
+use tox_client::sync::store::EventStore;
+use tox_client::utils::decode_hex;
 use toxcore::tox::{Address, Connection, UserStatus};
 use toxcore::types::{MessageType, PublicKey};
-use toxxi::config::Config;
-use toxxi::model::{DomainState, FriendInfo, Model};
-use toxxi::msg::{Cmd, IOAction, Msg, SystemEvent, ToxEvent};
-use toxxi::sync::account::PushEndpoint;
-use toxxi::sync::event::{Content, GraphId};
-use toxxi::sync::protocol::{Features, SessionMessage};
-use toxxi::sync::push::{MESSAGE_SIZE, Wake, derive, encrypt, header, padded, seal};
-use toxxi::sync::store::EventStore;
+use toxxi::model::{Model, UiState};
+use toxxi::msg::Msg;
 use toxxi::update::{handle_command, update};
-use toxxi::utils::decode_hex;
 
 const ME: PublicKey = PublicKey([0u8; 32]);
 const DEVICE: PublicKey = PublicKey([1u8; 32]);
@@ -60,25 +62,15 @@ fn test_messages_are_sealed_as_in_the_rfc() {
 }
 
 #[test]
-fn test_every_message_has_the_same_size() {
-    let small = padded(b"hi");
-    assert_eq!(small.len(), MESSAGE_SIZE);
-    assert_eq!(&small[..3], b"hi\x02");
-    assert!(small[3..].iter().all(|b| *b == 0));
-
-    // An event too big for a message is left out.
-    let big = padded(&vec![1; MESSAGE_SIZE]);
-    assert_eq!(big.len(), MESSAGE_SIZE);
-    assert_eq!(big[0], 2);
-
+fn test_a_push_carries_nothing() {
     let endpoint = PushEndpoint {
         url: "https://push.example/up/abc".to_owned(),
         key: hex(UA_PUBLIC),
         auth: hex(AUTH),
     };
-    let body = encrypt(&endpoint, small).unwrap();
-    // 86-byte header plus the encrypted record and 16-byte AEAD tag.
-    assert_eq!(body.len(), 86 + MESSAGE_SIZE + 16);
+    let body = body(&endpoint).unwrap();
+    // 86-byte header, the encrypted record delimiter and a 16-byte AEAD tag.
+    assert_eq!(body.len(), 86 + 1 + 16);
     assert_eq!(body[16..21], [0, 0, 0x10, 0, 65]);
     assert_eq!(body[21], 4);
 }
@@ -90,6 +82,7 @@ fn friend(name: &str, pk: PublicKey) -> FriendInfo {
         status_message: String::new(),
         connection: Connection::Udp,
         is_typing: false,
+        last_online: None,
     }
 }
 
@@ -131,7 +124,7 @@ fn test_devices_away_are_woken() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     for (name, pk) in [("Device", DEVICE), ("Bob", BOB)] {
         model.domain.friends.insert(pk, friend(name, pk));
     }
@@ -173,13 +166,10 @@ fn test_devices_away_are_woken() {
         Msg::Tox(ToxEvent::FriendStatus(DEVICE, Connection::None)),
     );
     let woken = wakes(&from_bob(&mut model, "are you there?"));
-    let chat = GraphId::friend(&ME, &BOB);
-    let (_, newest) = model.events.graph(&chat).last().cloned().unwrap();
     assert_eq!(
         woken,
         vec![Wake {
             endpoint: endpoint.clone(),
-            event: newest.encode(),
         }]
     );
 

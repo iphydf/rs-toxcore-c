@@ -1,5 +1,5 @@
 use tempfile::tempdir;
-use toxxi::config::{load_config, save_config};
+use tox_client::config::{load_config, save_config};
 
 #[test]
 fn test_config_save_load_roundtrip() {

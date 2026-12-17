@@ -1,0 +1,38 @@
+[package]
+name = "rtox"
+edition.workspace = true
+
+[lib]
+# Android loads rTox as a shared library.
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+blinc_animation = { git = "https://github.com/project-blinc/Blinc", rev = "6dcf5a76ce15faa0a630f4677a3cbb1eaa6d7e3d" }
+blinc_core = { git = "https://github.com/project-blinc/Blinc", rev = "6dcf5a76ce15faa0a630f4677a3cbb1eaa6d7e3d" }
+blinc_layout = { git = "https://github.com/project-blinc/Blinc", rev = "6dcf5a76ce15faa0a630f4677a3cbb1eaa6d7e3d" }
+blinc_theme = { git = "https://github.com/project-blinc/Blinc", rev = "6dcf5a76ce15faa0a630f4677a3cbb1eaa6d7e3d" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+tokio.workspace = true
+tox-client.workspace = true
+toxcore.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+blinc_app = { git = "https://github.com/project-blinc/Blinc", rev = "6dcf5a76ce15faa0a630f4677a3cbb1eaa6d7e3d", features = ["dialogs"] }
+cpal = "0.18"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+v4l = "0.14"
+directories.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.14"
+blinc_app = { git = "https://github.com/project-blinc/Blinc", rev = "6dcf5a76ce15faa0a630f4677a3cbb1eaa6d7e3d", default-features = false, features = ["android"] }
+blinc_platform_android = { git = "https://github.com/project-blinc/Blinc", rev = "6dcf5a76ce15faa0a630f4677a3cbb1eaa6d7e3d" }
+jni = "0.21"
+log = "0.4"
+# AAudio cancels echo in calls.
+ndk = { version = "0.9", default-features = false, features = ["api-level-28", "audio"] }
+
+[dev-dependencies]
+tempfile.workspace = true

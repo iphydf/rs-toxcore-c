@@ -1,6 +1,8 @@
 use crate::emojis::EmojiGroup;
-use crate::model::{MessageContent, Model, WindowId};
-use crate::msg::{AppCmd, Cmd, IOAction};
+use crate::model::{Model, Windows};
+use tox_client::model::{MessageContent, WindowId};
+use tox_client::msg::{AppCmd, Cmd, IOAction};
+use tox_client::view::View;
 
 use super::CommandDef;
 
@@ -104,7 +106,7 @@ pub const COMMANDS: &[CommandDef] = &[
                 if let Some(state) = model.ui.window_state.get_mut(&active_id) {
                     state.msg_list_state.scroll = 0;
                 }
-                model.invalidate_full_window_cache(active_id);
+                model.ui.redraw(active_id);
             } else if clear_system {
                 match active_id {
                     WindowId::Console => {
@@ -112,7 +114,7 @@ pub const COMMANDS: &[CommandDef] = &[
                         model
                             .domain
                             .console_messages
-                            .retain(|m| m.msg_type != crate::model::ConsoleMessageType::Info);
+                            .retain(|m| m.msg_type != tox_client::model::ConsoleMessageType::Info);
                     }
                     WindowId::Friend(_)
                     | WindowId::Group(_)
@@ -124,7 +126,7 @@ pub const COMMANDS: &[CommandDef] = &[
                         }
                     }
                 }
-                model.invalidate_full_window_cache(active_id);
+                model.ui.redraw(active_id);
             } else {
                 model.add_error_message(MessageContent::Text(
                     "Usage: /clear [all | system]".to_owned(),
@@ -151,7 +153,7 @@ pub const COMMANDS: &[CommandDef] = &[
             let mut changed = false;
             match active_id {
                 WindowId::Console => {
-                    use crate::model::ConsoleMessageType;
+                    use tox_client::model::ConsoleMessageType;
                     if let Some(pos) = model.domain.console_messages.iter().rposition(|m| {
                         matches!(
                             m.msg_type,
@@ -178,7 +180,7 @@ pub const COMMANDS: &[CommandDef] = &[
                 }
             }
             if changed {
-                model.invalidate_full_window_cache(active_id);
+                model.ui.redraw(active_id);
             }
             vec![]
         },
@@ -306,13 +308,12 @@ pub const COMMANDS: &[CommandDef] = &[
 
             let val = args[1];
             let old_config = model.config.clone();
-            let mut changed = false;
             let mut settings_updated = false;
             let mut cmds = Vec::new();
 
             match key {
                 "system_messages" => {
-                    use crate::config::SystemMessageType;
+                    use tox_client::config::SystemMessageType;
                     let type_opt = match val.to_lowercase().as_str() {
                         "join" => Some(SystemMessageType::Join),
                         "leave" => Some(SystemMessageType::Leave),
@@ -355,7 +356,6 @@ pub const COMMANDS: &[CommandDef] = &[
                             "ipv6_enabled set to {}",
                             v
                         )));
-                        changed = true;
                         settings_updated = true;
                     } else {
                         model.add_error_message(MessageContent::Text(
@@ -371,7 +371,6 @@ pub const COMMANDS: &[CommandDef] = &[
                             "udp_enabled set to {}",
                             v
                         )));
-                        changed = true;
                         settings_updated = true;
                     } else {
                         model.add_error_message(MessageContent::Text(
@@ -388,14 +387,12 @@ pub const COMMANDS: &[CommandDef] = &[
             }
 
             if settings_updated {
-                cmds.push(Cmd::IO(IOAction::SaveConfig(model.saved_config.clone())));
-            }
-
-            if changed && model.config.requires_restart(&old_config) {
-                model.add_status_message(MessageContent::Text(
-                    "Settings changed. Restarting Tox core...".to_owned(),
-                ));
-                cmds.push(Cmd::App(AppCmd::ReloadTox));
+                if model.config.requires_restart(&old_config) {
+                    model.add_status_message(MessageContent::Text(
+                        "Settings changed. Restarting Tox core...".to_owned(),
+                    ));
+                }
+                cmds.extend(tox_client::update::settings_changed(model, &old_config));
             }
             cmds
         },

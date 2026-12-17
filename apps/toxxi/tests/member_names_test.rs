@@ -1,9 +1,11 @@
+use tox_client::model::{PeerId, WindowId};
+use tox_client::msg::ToxEvent;
 use toxcore::tox::{
     ConferenceNumber, ConferencePeerNumber, GroupNumber, GroupPeerNumber, MessageType,
 };
 use toxcore::types::{ConferenceId, GroupChatId, GroupRole, PublicKey};
-use toxxi::model::{Model, PeerId, WindowId};
-use toxxi::msg::{Msg, ToxEvent};
+use toxxi::model::Model;
+use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::create_test_model;
 

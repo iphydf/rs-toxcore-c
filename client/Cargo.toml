@@ -1,0 +1,20 @@
+[package]
+name = "tox-client"
+edition.workspace = true
+
+[dependencies]
+chrono.workspace = true
+chrono-tz.workspace = true
+rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tox-sync.workspace = true
+toxcore.workspace = true
+
+[lints.rust]
+# Enabled by the tokstyle linter during static analysis.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tokstyle)"] }

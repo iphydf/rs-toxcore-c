@@ -1,8 +1,9 @@
 use super::friend_arg;
 use crate::completion::complete_friends;
-use crate::model::{MessageContent, Model, PendingItem, WindowId};
-use crate::msg::{Cmd, ToxAction};
-use crate::utils::parse_id;
+use crate::model::{Model, Windows};
+use tox_client::model::{MessageContent, PendingItem, WindowId};
+use tox_client::msg::{Cmd, ToxAction};
+use tox_client::utils::parse_id;
 use toxcore::types::{GroupChatId, MessageType};
 
 use super::CommandDef;
@@ -161,7 +162,7 @@ pub const COMMANDS: &[CommandDef] = &[
                 vec![Cmd::Tox(ToxAction::CreateConference)]
             }
             ["join", friend, cookie_hex, ..] => {
-                let Some(cookie) = crate::utils::decode_hex(cookie_hex) else {
+                let Some(cookie) = tox_client::utils::decode_hex(cookie_hex) else {
                     model.add_error_message(MessageContent::Text(format!(
                         "Not a conference cookie: {}",
                         cookie_hex
@@ -280,7 +281,7 @@ pub const COMMANDS: &[CommandDef] = &[
                 for (i, item) in model.domain.pending_items.iter().enumerate() {
                     let msg = match item {
                         PendingItem::FriendRequest { pk, message } => {
-                            let pk_hex = crate::utils::encode_hex(&pk.0);
+                            let pk_hex = tox_client::utils::encode_hex(&pk.0);
                             format!("[{}] Friend Request from {} : {}", i, pk_hex, message)
                         }
                         PendingItem::GroupInvite {
@@ -290,14 +291,14 @@ pub const COMMANDS: &[CommandDef] = &[
                                 "[{}] Group Invite to '{}' from Friend {}",
                                 i,
                                 group_name,
-                                crate::utils::short_key(friend)
+                                tox_client::utils::short_key(friend)
                             )
                         }
                         PendingItem::ConferenceInvite { friend, .. } => {
                             format!(
                                 "[{}] Conference Invite from Friend {}",
                                 i,
-                                crate::utils::short_key(friend)
+                                tox_client::utils::short_key(friend)
                             )
                         }
                     };
@@ -337,64 +338,29 @@ pub const COMMANDS: &[CommandDef] = &[
                 return vec![];
             }
 
-            let item = model.domain.pending_items[index].clone();
-            // A recorded invite stays pending until we join it. A friend
-            // request stays pending until we add the friend.
-            let invite = model.invite_of(&item);
-            if invite.is_none() && !matches!(item, PendingItem::FriendRequest { .. }) {
-                model.domain.pending_items.remove(index);
-            }
-            match item {
-                PendingItem::FriendRequest { pk, .. } => {
-                    vec![Cmd::Tox(ToxAction::AcceptFriend(pk))]
-                }
+            match &model.domain.pending_items[index] {
+                PendingItem::FriendRequest { .. } => {}
                 PendingItem::GroupInvite {
-                    friend,
-                    invite_data,
-                    group_name,
-                    ..
+                    friend, group_name, ..
                 } => {
-                    if let Some(info) = model.domain.friends.get(&friend) {
-                        model.add_status_message(MessageContent::Text(format!(
-                            "Accepting group invite for '{}' from {}",
-                            group_name, info.name
-                        )));
-                    } else {
-                        model.add_status_message(MessageContent::Text(format!(
-                            "Accepting group invite for '{}' from {}",
-                            group_name,
-                            crate::utils::short_key(&friend)
-                        )));
-                    }
-
-                    let password = args.get(1).map(|password| (*password).to_owned());
-                    match invite {
-                        Some(invite) => crate::sync::invites::answer(model, invite, true, password),
-                        None => vec![Cmd::Tox(ToxAction::AcceptGroupInvite {
-                            friend,
-                            invite: invite_data,
-                            password,
-                            recorded: None,
-                        })],
-                    }
+                    let from = match model.domain.friends.get(friend) {
+                        Some(info) => info.name.clone(),
+                        None => tox_client::utils::short_key(friend),
+                    };
+                    model.add_status_message(MessageContent::Text(format!(
+                        "Accepting group invite for '{}' from {}",
+                        group_name, from
+                    )));
                 }
-                PendingItem::ConferenceInvite { friend, cookie, .. } => {
-                    if let Some(info) = model.domain.friends.get(&friend) {
-                        model.add_status_message(MessageContent::Text(format!(
-                            "Accepting conference invite from {}",
-                            info.name
-                        )));
-                    }
-                    match invite {
-                        Some(invite) => crate::sync::invites::answer(model, invite, true, None),
-                        None => vec![Cmd::Tox(ToxAction::JoinConference {
-                            friend,
-                            cookie,
-                            recorded: None,
-                        })],
+                PendingItem::ConferenceInvite { friend, .. } => {
+                    if let Some(info) = model.domain.friends.get(friend) {
+                        let text = format!("Accepting conference invite from {}", info.name);
+                        model.add_status_message(MessageContent::Text(text));
                     }
                 }
             }
+            let password = args.get(1).map(|password| (*password).to_owned());
+            tox_client::update::accept_pending(model, index, password).unwrap_or_default()
         },
         complete: Some(|model, _args| {
             (0..model.domain.pending_items.len())
@@ -426,17 +392,8 @@ pub const COMMANDS: &[CommandDef] = &[
                 return vec![];
             }
 
-            let item = model.domain.pending_items.remove(index);
             model.add_status_message(MessageContent::Text("Item rejected.".to_owned()));
-            match (model.invite_of(&item), item) {
-                (Some(invite), _) => crate::sync::invites::answer(model, invite, false, None),
-                // Only the home has friend requests. Linked profiles pass this
-                // on to it.
-                (None, PendingItem::FriendRequest { pk, .. }) if model.config.home.is_some() => {
-                    vec![Cmd::Tox(ToxAction::DeleteFriend(pk))]
-                }
-                (None, _) => vec![],
-            }
+            tox_client::update::reject_pending(model, index).unwrap_or_default()
         },
         complete: Some(|model, _args| {
             (0..model.domain.pending_items.len())
@@ -490,7 +447,7 @@ fn handle_whisper_command(model: &mut Model, args: &[&str]) -> Vec<Cmd> {
         let target = args[..n].join(" ");
         peers
             .iter()
-            .find(|p| p.name == target || crate::utils::encode_hex(&p.id.0.0) == target)
+            .find(|p| p.name == target || tox_client::utils::encode_hex(&p.id.0.0) == target)
             .map(|p| (p.id.0, n))
     });
     let Some((pk, n)) = found else {
@@ -507,7 +464,7 @@ fn handle_whisper_command(model: &mut Model, args: &[&str]) -> Vec<Cmd> {
     let (internal_id, msg) =
         model.add_outgoing_private_message(chat_id, pk, MessageType::Normal, text.clone());
     let mut cmds = model.record(window_id, &msg);
-    cmds.extend(crate::update::send_pending(
+    cmds.extend(tox_client::update::send_pending(
         model,
         window_id,
         internal_id,
@@ -543,7 +500,7 @@ fn handle_ignore_command(model: &mut Model, args: &[&str], ignore: bool) -> Vec<
     let peer_info = conv
         .peers
         .iter_mut()
-        .find(|p| p.name == target || crate::utils::encode_hex(&p.id.0.0) == target);
+        .find(|p| p.name == target || tox_client::utils::encode_hex(&p.id.0.0) == target);
 
     let (pk, name, is_ignored) = if let Some(peer) = peer_info {
         let pk = peer.id.0;
@@ -591,7 +548,7 @@ fn complete_ignore_command(model: &Model, args: &[&str]) -> Vec<(String, String)
             if peer.name.starts_with(&prefix) {
                 candidates.push((peer.name.clone(), "Peer".to_string()));
             }
-            let pk_str = crate::utils::encode_hex(&peer.id.0.0);
+            let pk_str = tox_client::utils::encode_hex(&peer.id.0.0);
             if pk_str.starts_with(&prefix) {
                 candidates.push((pk_str, format!("Peer: {}", peer.name)));
             }

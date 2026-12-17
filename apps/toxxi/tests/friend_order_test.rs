@@ -1,8 +1,11 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::WindowId;
+use tox_client::msg::ToxEvent;
+use tox_client::view::View;
 use toxcore::types::PublicKey;
-use toxxi::model::{Model, WindowId};
-use toxxi::msg::{Msg, ToxEvent};
+use toxxi::model::Model;
+use toxxi::msg::Msg;
 use toxxi::ui::draw;
 use toxxi::update::update;
 use toxxi_testing::{add_test_friend, create_test_model, send_key};
@@ -108,7 +111,7 @@ fn the_sidebar_lists_devices_apart_from_friends_by_key_until_named() {
         Msg::Tox(ToxEvent::FriendName(device, String::new())),
     );
     model.config.sync_devices.push(device);
-    model.invalidate_sidebar_cache();
+    model.ui.list_changed();
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
     terminal.draw(|f| draw(f, &mut model)).unwrap();
 
@@ -122,7 +125,7 @@ fn the_sidebar_lists_devices_apart_from_friends_by_key_until_named() {
             .map(|item| item.name)
             .collect()
     };
-    let unnamed = format!("Device {}", toxxi::utils::short_key(&device));
+    let unnamed = format!("Device {}", tox_client::utils::short_key(&device));
     assert_eq!(section(&model, "Friends"), ["Alice", "bob", "Zed"]);
     assert_eq!(section(&model, "Devices"), [unnamed]);
 

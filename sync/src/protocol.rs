@@ -22,17 +22,9 @@ pub struct Features(u64);
 impl Features {
     pub const NONE: Self = Self(0);
     pub const ACCOUNT_SYNC: Self = Self(1);
-    /// Indicates the home device accepts events it cannot execute and responds
-    /// with `Content::Refused`. Older home devices drop rejected events along
-    /// with subsequent device events.
-    pub const REFUSALS: Self = Self(2);
 
     pub fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
-    }
-
-    pub const fn with(self, other: Self) -> Self {
-        Self(self.0 | other.0)
     }
 }
 

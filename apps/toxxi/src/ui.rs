@@ -1,4 +1,4 @@
-use crate::model::{Message, MessageContent, MessageStatus, Model, TransferStatus, WindowId};
+use crate::model::{Model, Windows};
 use crate::utils::cells;
 use crate::widgets::info_pane::Participant;
 use crate::widgets::message_list::{
@@ -16,6 +16,7 @@ use ratatui::{
     text::Span,
     widgets::{Block, Borders, Clear},
 };
+use tox_client::model::{Message, MessageContent, MessageStatus, TransferStatus, WindowId};
 
 use toxcore::tox::{Connection, UserStatus};
 use toxcore::types::{LogLevel, MessageType};
@@ -286,7 +287,7 @@ fn draw_topic_bar(f: &mut Frame, area: Rect, model: &Model) {
 
 /// Maps a message state to the status indicator rendered beside `msg`.
 pub fn shown_status(window: WindowId, msg: &Message) -> WidgetStatus {
-    if msg.sender == crate::model::SYSTEM_SENDER {
+    if msg.sender == tox_client::model::SYSTEM_SENDER {
         return WidgetStatus::System;
     }
     let file = matches!(msg.content, MessageContent::FileTransfer { .. });
@@ -394,7 +395,7 @@ fn draw_messages(f: &mut Frame, area: Rect, model: &mut Model) {
                     cache.truncate(source.len());
                 }
 
-                let convert = |msg: &crate::model::Message| -> ChatMessage {
+                let convert = |msg: &tox_client::model::Message| -> ChatMessage {
                     // An action reads "* Name does something".
                     let action = msg.message_type == MessageType::Action;
                     // Mark private messages in groups in the text, because the
@@ -402,7 +403,7 @@ fn draw_messages(f: &mut Frame, area: Rect, model: &mut Model) {
                     let privately = match msg.privately {
                         Some(pk) if msg.is_self => {
                             let peer = conv.peers.iter().find(|p| p.id.0 == pk).map_or_else(
-                                || crate::utils::encode_hex(&pk.0[..4]),
+                                || tox_client::utils::encode_hex(&pk.0[..4]),
                                 |p| p.name.clone(),
                             );
                             format!("(privately to {peer}) ")
@@ -432,7 +433,7 @@ fn draw_messages(f: &mut Frame, area: Rect, model: &mut Model) {
                                     .map(|p| {
                                         let remaining = p.total_size.saturating_sub(p.transferred);
                                         let eta = if p.speed > 0.0 {
-                                            crate::utils::format_duration(
+                                            tox_client::utils::format_duration(
                                                 remaining as f64 / p.speed,
                                             )
                                         } else {
@@ -720,7 +721,7 @@ fn draw_files(f: &mut Frame, area: Rect, model: &mut Model) {
 
         let remaining = progress.total_size.saturating_sub(progress.transferred);
         let eta = if progress.speed > 0.0 {
-            crate::utils::format_duration(remaining as f64 / progress.speed)
+            tox_client::utils::format_duration(remaining as f64 / progress.speed)
         } else {
             String::new()
         };
@@ -733,7 +734,7 @@ fn draw_files(f: &mut Frame, area: Rect, model: &mut Model) {
             } else {
                 0.0
             },
-            crate::utils::format_speed(progress.speed),
+            tox_client::utils::format_speed(progress.speed),
         )
         .is_incoming(progress.is_receiving)
         .paused(progress.status == TransferStatus::Paused)
@@ -784,7 +785,7 @@ fn draw_sidebar(f: &mut Frame, area: Rect, model: &mut Model) {
             )
             .into_iter()
             .partition(|window| {
-                matches!(window, WindowId::Friend(pk) if crate::sync::is_device(&model.config, pk))
+                matches!(window, WindowId::Friend(pk) if tox_client::sync::is_device(&model.config, pk))
             });
         let friend_item = |win_id: WindowId| {
             let WindowId::Friend(pk) = win_id else {

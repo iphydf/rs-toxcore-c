@@ -1,5 +1,5 @@
 use std::time::Duration;
-use toxxi::model::MessageContent;
+use tox_client::model::MessageContent;
 use toxxi_testing::tester::TestHarness;
 use toxxi_testing::tlog;
 
@@ -8,7 +8,7 @@ pub async fn run(h: &mut TestHarness) {
 
     let bob_id = h.clients[1].tox_id;
 
-    let bob = toxxi::utils::short_key(&bob_id.public_key());
+    let bob = tox_client::utils::short_key(&bob_id.public_key());
     h.clients[0].cmd(&format!("/msg {} Hello Bob!", bob)).await;
 
     h.wait_for(

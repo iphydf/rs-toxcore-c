@@ -1,7 +1,8 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::WindowId;
 use toxcore::types::PublicKey;
-use toxxi::model::WindowId;
+use toxxi::model::Windows;
 use toxxi::ui::draw;
 use toxxi_testing::{create_test_model, send_key};
 
@@ -13,12 +14,13 @@ fn test_ui_quick_switcher() {
     let bob_pk = PublicKey([2u8; 32]);
     model.domain.friends.insert(
         bob_pk,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "Bob".to_string(),
             public_key: Some(bob_pk),
             status_message: "".to_string(),
             connection: toxcore::tox::Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(bob_pk);
@@ -152,12 +154,13 @@ fn test_same_named_friends_select_by_window() {
     for pk in [first, second] {
         model.domain.friends.insert(
             pk,
-            toxxi::model::FriendInfo {
+            tox_client::model::FriendInfo {
                 name: "Bob".to_string(),
                 public_key: Some(pk),
                 status_message: "".to_string(),
                 connection: toxcore::tox::Connection::None,
                 is_typing: false,
+                last_online: None,
             },
         );
         model.ensure_friend_window(pk);

@@ -3,8 +3,6 @@ name = "toxxi"
 edition.workspace = true
 
 [dependencies]
-chrono.workspace = true
-chrono-tz.workspace = true
 clap.workspace = true
 crossterm.workspace = true
 directories.workspace = true
@@ -12,20 +10,19 @@ qoi.workspace = true
 qrcode.workspace = true
 rand.workspace = true
 ratatui.workspace = true
-regex.workspace = true
-reqwest.workspace = true
 ring.workspace = true
 resvg.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tiny-skia.workspace = true
 tokio.workspace = true
-tox-sync.workspace = true
+tox-client.workspace = true
 toxcore.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
+chrono.workspace = true
 criterion.workspace = true
 insta.workspace = true
 proptest.workspace = true

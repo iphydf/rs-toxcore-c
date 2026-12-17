@@ -1,9 +1,10 @@
 use ratatui::{Terminal, backend::TestBackend};
 use std::collections::HashSet;
+use tox_client::config::Config;
+use tox_client::model::{Conversation, DomainState, PeerId, PeerInfo, WindowId};
 use toxcore::tox::{Address, UserStatus};
 use toxcore::types::{GroupChatId, GroupRole, PublicKey};
-use toxxi::config::Config;
-use toxxi::model::{Conversation, DomainState, Model, PeerId, PeerInfo, WindowId};
+use toxxi::model::{Model, UiState};
 use toxxi::ui::draw;
 use toxxi_testing::buffer_to_string;
 
@@ -16,7 +17,7 @@ fn group_model() -> Model {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, config.clone(), config);
+    let mut model = Model::new(domain, config.clone(), config, UiState::new());
     let window = WindowId::Group(GroupChatId([1; 32]));
     model.domain.conversations.insert(
         window,

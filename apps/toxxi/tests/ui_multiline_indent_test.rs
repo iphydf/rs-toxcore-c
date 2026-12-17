@@ -1,6 +1,7 @@
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::WindowId;
 use toxcore::types::MessageType;
-use toxxi::model::WindowId;
+use toxxi::model::Windows;
 use toxxi::ui::draw;
 use toxxi_testing::create_test_model;
 

@@ -1,12 +1,11 @@
+use tox_client::config::{Config, SystemMessageType};
+use tox_client::model::{GroupReconcileInfo, Message, MessageStatus, ToxSelfInfo, WindowId};
+use tox_client::msg::{Cmd, IOAction, SystemEvent, ToxAction, ToxEvent};
+use tox_client::sync::store::{EVENTS_FILE, append_log};
 use toxcore::tox::{Address, FriendMessageId, GroupNumber, GroupPeerNumber, UserStatus};
 use toxcore::types::{GroupChatId, GroupRole, MessageType, PublicKey};
-use toxxi::config::{Config, SystemMessageType};
-use toxxi::model::{
-    GroupReconcileInfo, Message, MessageStatus, Model, ToxSelfInfo, WindowId, load_or_initialize,
-    save_state,
-};
-use toxxi::msg::{Cmd, IOAction, Msg, SystemEvent, ToxAction, ToxEvent};
-use toxxi::sync::store::{EVENTS_FILE, append_log};
+use toxxi::model::{Model, load_or_initialize, save_state};
+use toxxi::msg::Msg;
 use toxxi::update::{handle_command, update};
 use toxxi_testing::start;
 

@@ -1,7 +1,8 @@
 use crossterm::event::{Event as CrosstermEvent, KeyCode, KeyEvent, KeyModifiers};
+use tox_client::model::{PeerId, WindowId};
 use toxcore::tox::{GroupNumber, GroupPeerNumber, UserStatus};
 use toxcore::types::{GroupChatId, GroupRole, PublicKey};
-use toxxi::model::{Model, PeerId, WindowId};
+use toxxi::model::{Model, Windows};
 use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::create_test_model;
@@ -47,7 +48,7 @@ fn test_ignore_unignore_flow() {
     let win_id = WindowId::Group(chat_id);
 
     if let Some(conv) = model.domain.conversations.get_mut(&win_id) {
-        conv.peers.push(toxxi::model::PeerInfo {
+        conv.peers.push(tox_client::model::PeerInfo {
             id: peer_id,
             name: "AnnoyingUser".to_string(),
             role: Some(GroupRole::User),
@@ -120,7 +121,7 @@ fn test_ignore_twice_stays_ignored() {
     add_test_group(&mut model, group_num, chat_id);
     let win_id = WindowId::Group(chat_id);
     if let Some(conv) = model.domain.conversations.get_mut(&win_id) {
-        conv.peers.push(toxxi::model::PeerInfo {
+        conv.peers.push(tox_client::model::PeerInfo {
             id: PeerId(peer_pk),
             name: "AnnoyingUser".to_string(),
             role: Some(GroupRole::User),
@@ -162,7 +163,7 @@ fn test_ignore_by_peer_id() {
     let win_id = WindowId::Group(chat_id);
 
     if let Some(conv) = model.domain.conversations.get_mut(&win_id) {
-        conv.peers.push(toxxi::model::PeerInfo {
+        conv.peers.push(tox_client::model::PeerInfo {
             id: peer_id,
             name: "SomeUser".to_string(),
             role: None,
@@ -175,7 +176,7 @@ fn test_ignore_by_peer_id() {
     model.set_active_window(1);
 
     // By key, in hex.
-    let pk_hex = toxxi::utils::encode_hex(&peer_pk.0);
+    let pk_hex = tox_client::utils::encode_hex(&peer_pk.0);
     send_command(&mut model, &format!("/ignore {}", pk_hex));
 
     let conv = model.domain.conversations.get(&win_id).unwrap();

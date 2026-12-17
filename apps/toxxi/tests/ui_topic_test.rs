@@ -1,9 +1,11 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::WindowId;
+use tox_client::msg::{Cmd, ToxAction, ToxEvent};
 use toxcore::tox::GroupNumber;
 use toxcore::types::{GroupChatId, PublicKey};
-use toxxi::model::WindowId;
-use toxxi::msg::{Cmd, Msg, ToxAction, ToxEvent};
+use toxxi::model::Windows;
+use toxxi::msg::Msg;
 use toxxi::ui::draw;
 use toxxi::update::update;
 use toxxi_testing::{create_test_model, send_key};

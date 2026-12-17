@@ -31,6 +31,14 @@ members (groups sync as seen by the home).
     state. The home records each device's Tox name with `Device` (and updates
     it on rename). The name should identify both device and client, like
     `Pixel 7 (toxxi)`, because a user may link several.
+-   **Device info**: each device, the home included, describes itself with
+    `DeviceInfo`: the client, the host, the operating system and the accounts
+    the client holds. A device writes one after catching up with the home, and
+    again on any change.
+    Devices are friends of the home. Their `Connection` and `LastOnline` facts
+    show when they were online. Clients can show where each copy of the account
+    runs, and through the accounts each client holds, where the other accounts
+    are.
 
 ### Pairing
 
@@ -121,8 +129,12 @@ Account graph:
 | 81 | `InviteToChat[chat: ChatId, friend: bin]` | The home invites a friend to a chat; any device |
 | 82 | `ChatJoined[intent: bin, chat: ChatId?]` | Per intent, last writer wins; what the home made of `NewChat` or `JoinChat` event `intent`: the chat, or none where Tox refused; home |
 | 83 | `PushEndpoint[device: bin, url: str, key: bin, auth: bin]` | Per `device`, last writer wins, until a `DeviceGone` for it; where the home wakes `device` (see Waking devices), nowhere if `url` is empty; only `device` itself |
+| 84 | `DeviceInfo[device: bin, app: str, host: str, os: str, accounts: [HeldAccount]]` | Per `device`, last writer wins, until a `DeviceGone` for it; `device` runs the client `app` on `host` (a phone's device name or a computer's host name) with `os`, and the client holds `accounts`, this one too; only `device` itself |
 
 `ChatId` is `[kind: uint, id: bin]`: 0 group, 1 conference.
+
+`HeldAccount` is `[account: bin, name: str, home: bool]`: the key of the home,
+the name of the account, and whether the client is the home.
 
 -   The home writes `WantFriend` and `UnwantFriend` to record the current friend
     list. Devices write these events to add, accept, or remove friends.
@@ -190,7 +202,7 @@ Conversation graphs:
 | 2 | `Sent[intent: bin]` | Home, once toxcore accepted the message |
 | 3 | `Delivered[intent: bin]` | Home, on the friend's read receipt |
 | 4 | `Notice[text: str]` | Home: anything else worth a line, in the home's words |
-| 5 | `File[sender: str, file_id: bin?, name: str, size: uint, incoming: bool, blob: bin?]` | Home, when a transfer starts; any device, as "please send blob `blob`" in a friend chat, or in a group chat to a home that refuses |
+| 5 | `File[sender: str, file_id: bin?, name: str, size: uint, incoming: bool, blob: bin?]` | Home, when a transfer starts; any device, as "please send blob `blob`" |
 | 6 | `FileEnded[file: bin, ok: bool, blob: bin?]` | Home, when it finishes or fails; `blob` is set, and held by the home, when it ended well |
 | 7 | `FileAnswered[file: bin, accepted: bool]` | Any device: accept or decline `file`; the home ends a file it no longer has as failed |
 | 8 | `Call[sender: str, incoming: bool, video: bool]` | Home, when a call with the friend starts ringing |
@@ -260,6 +272,7 @@ Subject = Account                 -- tag 0
 | 17 | `CallRelay(bool)` | Account: the home connects devices to its calls | live | |
 | 18 | `SelfKey(bin)` | Chat, groups only: our key in it, which is its own | yes | |
 | 19 | `Avatar(bin?)` | Account, Friend: the blob of their avatar image, none when they have none | yes | Account |
+| 20 | `LastOnline(uint)` | Friend, while not online: when they were last online, in ms since the epoch | live | |
 
 Tox's own values: `UserStatus` 0 online, 1 away, 2 busy; `Connection` 0 none,
 1 TCP, 2 UDP; `Role` 0 founder, 1 moderator, 2 user, 3 observer; `Privacy`
@@ -272,6 +285,9 @@ device. Unknown kinds and values are kept, passed on, and show nothing.
 -   *Live* facts change too often and are only true while the home is online.
     They're sent in-session (`Facts`) and never stored. Chat membership is
     live.
+-   The home sends `LastOnline` when a friend goes offline and when a session
+    starts with the friend offline. Devices show it only while `Connection` is
+    none.
 -   A *wish* (`Want[subject, value]`) requests a fact value. For the kinds
     marked in the table, the home updates Tox to match and records the
     resulting fact. A refused wish leaves the fact unchanged. Wishes are
@@ -374,21 +390,26 @@ endpoint.
 The home wakes a device for the events a person wants to hear about:
 `Received`, `ReceivedPrivately`, `File` and `Call` with `incoming`,
 `FriendRequest` and `ChatInvite`. When it writes one, it sends a push message
-to each device that has an endpoint and no session:
+to each device that has an endpoint and doesn't confirm holding the event.
+Devices without a session get the push at once. Devices in a session get the
+event in `Events` first, and the push only if they don't confirm the event
+within 10 seconds (see the session below). Tox can take half a minute to notice
+that a device stopped or lost the network. The deadline wakes such a device
+sooner.
 
--   The payload carries the encoded event bytes, padded to 3072 bytes and
-    encrypted with RFC 8291 (`aes128gcm`, single record) to hide the event size.
-    Events larger than 3072 bytes are omitted, sending an empty payload that
-    only wakes the device.
--   One message per device at a time. Events written while one is on its way
-    go in the next message, which carries only the newest of them.
+-   The payload is empty, encrypted with RFC 8291 (`aes128gcm`, single record).
+    Events reach devices only over Tox. Devices drop pushes that they can't
+    decrypt. Knowing the URL is not enough to wake a device.
+-   One message per device at a time. Events written during a send bring one
+    more message after it.
 -   The request has `TTL: 86400` and `Urgency: high`.
 -   On 404 or 410, the endpoint is gone. The home sends nothing more to it
     until the device records a new one.
 
-When woken, the device displays the event using the same `Mute` settings as
-normal synced events, then connects to sync. Older devices and homes that do not
-recognise `PushEndpoint` ignore it safely.
+When woken, the device stays online until it has caught up with the home (see
+the session below) and shows new events as usual. Late confirmation can wake a
+device that holds the events already. It then finds
+nothing new.
 
 ## Transport
 
@@ -455,9 +476,7 @@ Session:
     first. The home replies to a repeated `Hello` from a device with another
     `Hello` (in case the device restarted before Tox noticed); devices do not
     reply to `Hello`. `features` is a bitmask where bit 0 is account sync and
-    unknown bits are preserved and ignored. Bit 1 enables refusals. When
-    enabled, the home stores events it cannot carry out and replies with
-    `Refused`.
+    unknown bits are preserved and ignored.
 2.  Both sides send `Summary` listing all local graphs. The home also sends
     `Facts` with `all` set to true.
 3.  When receiving a `Summary`, reply with `Heads` for each local graph with a
@@ -468,6 +487,16 @@ Session:
     graph reaches the desired history depth.
 5.  New events are then pushed as `Events` when written. An unknown parent
     triggers a `Want`.
+6.  Devices confirm each `Events` message. After storing the events, a device
+    sends `Heads` for each graph in the message, along with the other replies.
+    The home takes an event as confirmed when the device's `Heads` for that
+    graph has the event or an event that builds on it. A device that stops
+    before storing the events never confirms them.
+
+A device has caught up once it holds everything the home had at the start of
+the session. The device then has the `Summary` from the home, and `Heads` from
+the home for each graph where the two summaries differ. It holds every head
+named in those `Heads` and waits for no answer.
 
 A replica may keep conversation graphs partial (storing only heads and recent
 events) and fetch older messages with `History` on scroll-back. Replicas use
@@ -493,9 +522,7 @@ lost. A device shows
 the event as failed, with the reason. An event the home can't carry out yet
 waits until it can, also over a restart. A message or file to a chat waits
 until the home is in the chat, even one that Tox lost, as after a kick.
-Events a device may not write at all are still dropped. A device sends files
-to a group chat only to a home that refuses, because older homes drop such a
-file and every later event that builds on it.
+Events a device may not write at all are still dropped.
 
 At the start of a session, the replica asks about every graph with a gap.
 After a restart in the middle of a catch-up it may hold all heads already.
@@ -576,8 +603,10 @@ The cases in `sync/conformance` are checked against both implementations.
     ID matches the request.
 -   Because any friend can send an avatar, clients must enforce a pixel limit
     when decoding avatar images.
--   A push service sees when the home wakes a device and how often, but not
-    what for: every message is encrypted for the device and has the same size.
+-   A push carries no event, so no event leaves Tox, now or after a device
+    key is stolen. The push service sees when the home wakes a device, how
+    often, and the addresses of both. A device that wants none of this
+    registers no endpoint and stays online or syncs only while open.
 -   Nothing is encrypted at rest. Group passwords (kept facts, invite answers)
     are in plaintext in the account graph on every device and in `events.log`.
 

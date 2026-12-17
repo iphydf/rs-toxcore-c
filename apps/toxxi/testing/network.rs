@@ -3,14 +3,16 @@
 //! in milliseconds and always the same way.
 
 use std::collections::{HashSet, VecDeque};
+use toxxi::model::{Model, UiState};
 
 use toxcore::tox::{Address, Connection, UserStatus};
 use toxcore::types::PublicKey;
 
-use toxxi::app::effects;
-use toxxi::config::Config;
-use toxxi::model::{DomainState, Model};
-use toxxi::msg::{Cmd, IOAction, Msg, SystemEvent, ToxAction, ToxEvent};
+use tox_client::config::Config;
+use tox_client::model::DomainState;
+use tox_client::msg::{Cmd, IOAction, SystemEvent, ToxAction, ToxEvent};
+use tox_client::runtime::effects;
+use toxxi::msg::Msg;
 use toxxi::update::{handle_enter, update};
 
 /// More messages than any settled exchange takes.
@@ -40,7 +42,9 @@ pub fn model(name: &str, key: PublicKey) -> Model {
         String::new(),
         UserStatus::None,
     );
-    Model::new(domain, Config::default(), Config::default())
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
+    model.app = "toxxi";
+    model
 }
 
 impl Network {

@@ -1,8 +1,8 @@
 use std::io::Write;
 use tempfile::TempDir;
+use tox_client::model::{FileTransferProgress, TransferStatus};
+use tox_client::msg::{Cmd, IOAction, ToxAction};
 use toxcore::types::{FileId, PublicKey};
-use toxxi::model::{FileTransferProgress, TransferStatus};
-use toxxi::msg::{Cmd, IOAction, ToxAction};
 use toxxi::update::handle_enter;
 use toxxi_testing::{add_test_friend, create_test_model};
 

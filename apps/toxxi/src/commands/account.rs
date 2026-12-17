@@ -1,7 +1,10 @@
 use crate::completion::{complete_devices, complete_people};
-use crate::model::{MessageContent, Model, WindowId};
-use crate::msg::{Cmd, IOAction, ToxAction};
-use crate::sync::pairing::VALID_FOR;
+use crate::model::{Model, Windows};
+use tox_client::model::{MessageContent, WindowId};
+use tox_client::msg::{Cmd, IOAction, ToxAction};
+use tox_client::sync::devices;
+use tox_client::sync::pairing::VALID_FOR;
+use tox_client::utils::short_key;
 use toxcore::tox::UserStatus;
 use toxcore::types::PublicKey;
 
@@ -32,15 +35,13 @@ pub const COMMANDS: &[CommandDef] = &[
                 }
                 vec![Cmd::Tox(ToxAction::SetGroupNickname(chat_id, name))]
             } else if matches!(active_id, WindowId::Console | WindowId::Files) {
-                model.domain.self_name = name.clone();
                 model.add_status_message(MessageContent::Text(format!("Name set to: {}", name)));
-                vec![Cmd::Tox(ToxAction::SetName(name))]
+                tox_client::update::set_name(model, name)
             } else {
                 // Only groups have per-group nicknames; anywhere else, set the
                 // account name.
-                model.domain.self_name = name.clone();
                 model.add_status_message(MessageContent::Text(format!("Name set to: {}", name)));
-                vec![Cmd::Tox(ToxAction::SetName(name))]
+                tox_client::update::set_name(model, name)
             }
         },
         complete: None,
@@ -58,9 +59,8 @@ pub const COMMANDS: &[CommandDef] = &[
                 return vec![];
             }
             let msg = args.join(" ");
-            model.domain.self_status_message = msg.clone();
             model.add_status_message(MessageContent::Text("Status updated".to_owned()));
-            vec![Cmd::Tox(ToxAction::SetStatusMessage(msg))]
+            tox_client::update::set_status_message(model, msg)
         },
         complete: None,
     },
@@ -171,7 +171,7 @@ pub const COMMANDS: &[CommandDef] = &[
             "Link this empty profile as a device to an existing toxxi account",
         ),
         exec: |model, args| match args {
-            [link] => crate::sync::linked::link(model, link).unwrap_or_else(|problem| {
+            [link] => tox_client::sync::linked::link(model, link).unwrap_or_else(|problem| {
                 model.add_error_message(MessageContent::Text(format!("Can't link: {problem}")));
                 vec![]
             }),
@@ -187,8 +187,8 @@ pub const COMMANDS: &[CommandDef] = &[
     CommandDef {
         name: "device",
         args: (
-            Some("pair | allow <friend> | remove <device> | list | name [name]"),
-            "pair | allow <friend> | remove <device> | list | name [name]",
+            Some("pair | allow <friend> | remove <device> | list | map | name [name]"),
+            "pair | allow <friend> | remove <device> | list | map | name [name]",
         ),
         desc: (None, "Manage the devices that can sync this account"),
         exec: device,
@@ -200,6 +200,7 @@ pub const COMMANDS: &[CommandDef] = &[
                     ("allow", "Let a friend sync this account"),
                     ("remove", "Stop a device syncing this account"),
                     ("list", "List the devices"),
+                    ("map", "Show which apps hold which accounts"),
                     ("name", "Name this device"),
                 ]
                 .iter()
@@ -224,23 +225,66 @@ fn device(model: &mut Model, args: &[&str]) -> Vec<Cmd> {
     };
     match args {
         ["list"] => {
-            if model.config.sync_devices.is_empty() {
-                model.add_info_message(MessageContent::Text(
-                    "No devices can sync this account.".to_owned(),
-                ));
-                return vec![];
-            }
             let mut list = vec!["--- Devices ---".to_owned()];
-            for pk in &model.config.sync_devices {
-                let name = friend_name(model, pk).unwrap_or_else(|| "(not a friend)".to_owned());
-                list.push(format!("{name} {pk}"));
+            for device in devices::list(model) {
+                let role = match (device.home, device.this) {
+                    (true, true) => " (home, this one)",
+                    (true, false) => " (home)",
+                    (false, true) => " (this one)",
+                    (false, false) => "",
+                };
+                list.push(format!(
+                    "{}{role}: {} {}",
+                    device.what(),
+                    devices::when(model, device.online),
+                    device.key
+                ));
+            }
+            model.add_info_message(MessageContent::List(list));
+            vec![]
+        }
+        ["map"] => {
+            let clients = devices::map(model);
+            let mut list = vec!["--- Accounts ---".to_owned()];
+            let mut host = None;
+            for client in &clients {
+                if host != Some(&client.host) {
+                    list.push(client.host.clone());
+                    host = Some(&client.host);
+                }
+                let accounts: Vec<String> = client
+                    .accounts
+                    .iter()
+                    .map(|held| {
+                        let name = if held.name.is_empty() {
+                            short_key(&held.account)
+                        } else {
+                            held.name.clone()
+                        };
+                        match &held.home_runs {
+                            _ if held.home => format!("{name} (home)"),
+                            Some((app, host)) => format!("{name} → {app} on {host}"),
+                            None => format!("{name} (linked)"),
+                        }
+                    })
+                    .collect();
+                let what = if client.os.is_empty() {
+                    client.app.clone()
+                } else {
+                    format!("{}, {}", client.app, client.os)
+                };
+                list.push(format!("  {what}: {}", accounts.join(", ")));
+            }
+            match devices::list(model).len() - clients.len() {
+                0 => {}
+                1 => list.push("1 device didn't say what it is.".to_owned()),
+                n => list.push(format!("{n} devices didn't say what they are.")),
             }
             model.add_info_message(MessageContent::List(list));
             vec![]
         }
         ["pair"] => {
-            let code = model.session.pairing.issue(model.time_provider.now());
-            let link = code.link(&model.domain.tox_id);
+            let link = tox_client::sync::linked::pair_link(model);
             model.add_status_message(MessageContent::Text(format!(
                 "Open this on the new device within {} minutes: {}",
                 VALID_FOR.as_secs() / 60,
@@ -258,7 +302,7 @@ fn device(model: &mut Model, args: &[&str]) -> Vec<Cmd> {
                 .config
                 .sync_devices
                 .iter()
-                .filter(|pk| crate::utils::encode_hex(&pk.0).starts_with(&prefix))
+                .filter(|pk| tox_client::utils::encode_hex(&pk.0).starts_with(&prefix))
                 .copied()
                 .collect();
             let pk = match devices.as_slice() {
@@ -274,7 +318,7 @@ fn device(model: &mut Model, args: &[&str]) -> Vec<Cmd> {
             } else {
                 format!("{} can no longer sync this account.", name)
             }));
-            crate::sync::set_device(model, pk, allow)
+            tox_client::sync::set_device(model, pk, allow)
         }
         ["name", name @ ..] => {
             if model.config.home.is_none() {
@@ -288,7 +332,7 @@ fn device(model: &mut Model, args: &[&str]) -> Vec<Cmd> {
             for config in [&mut model.config, &mut model.saved_config] {
                 config.device_name = chosen.clone();
             }
-            let name = crate::sync::linked::device_name(model);
+            let name = tox_client::sync::linked::device_name(model);
             model.add_status_message(MessageContent::Text(format!(
                 "Other linked devices now see this device as {name}."
             )));

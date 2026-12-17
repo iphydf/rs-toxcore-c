@@ -1,8 +1,9 @@
+use tox_client::model::{InternalMessageId, MessageStatus, WindowId};
+use tox_client::msg::{Cmd, IOAction, ToxEvent};
+use tox_client::sync::event::{Content, Event};
 use toxcore::tox::GroupNumber;
 use toxcore::types::{GroupChatId, MessageType};
-use toxxi::model::{InternalMessageId, MessageStatus, WindowId};
-use toxxi::msg::{Cmd, IOAction, Msg, ToxEvent};
-use toxxi::sync::event::{Content, Event};
+use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::TestContext;
 
@@ -22,12 +23,12 @@ fn test_group_message_sent_persistence() {
         let win_id = WindowId::Group(chat_id);
         let me = model.domain.self_public_key();
         let conv = model.domain.conversations.get_mut(&win_id).unwrap();
-        conv.messages.push(toxxi::model::Message {
+        conv.messages.push(tox_client::model::Message {
             internal_id,
             sender: "Me".to_string(),
             sender_pk: Some(me),
             is_self: true,
-            content: toxxi::model::MessageContent::Text("Hello".to_string()),
+            content: tox_client::model::MessageContent::Text("Hello".to_string()),
             timestamp: chrono::Utc::now().with_timezone(&chrono::FixedOffset::east_opt(0).unwrap()),
             status: MessageStatus::Pending,
             message_type: MessageType::Normal,

@@ -1,6 +1,7 @@
+use tox_client::model::ConsoleMessageType;
 use toxcore::types::PublicKey;
 use toxxi::commands::io::COMMANDS;
-use toxxi::model::{ConsoleMessageType, Model};
+use toxxi::model::Model;
 use toxxi_testing as testing;
 
 fn create_test_model() -> Model {

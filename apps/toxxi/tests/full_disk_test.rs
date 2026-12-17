@@ -6,10 +6,11 @@
 use std::sync::mpsc;
 use std::time::Duration;
 use tempfile::TempDir;
+use tox_client::io::spawn_io_worker;
+use tox_client::msg::{IOAction, IOEvent, ToxAction};
+use tox_client::sync::store::{EVENTS_FILE, read_log};
 use toxcore::types::PublicKey;
-use toxxi::io::spawn_io_worker;
-use toxxi::msg::{IOAction, IOEvent, Msg, ToxAction};
-use toxxi::sync::store::{EVENTS_FILE, read_log};
+use toxxi::msg::Msg;
 
 const DEVICE: PublicKey = PublicKey([1; 32]);
 

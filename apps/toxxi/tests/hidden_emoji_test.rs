@@ -1,7 +1,7 @@
 use crossterm::event::{KeyCode, KeyModifiers};
+use tox_client::msg::{Cmd, IOAction};
 use toxxi::completion::complete_text;
 use toxxi::model::Model;
-use toxxi::msg::{Cmd, IOAction};
 use toxxi_testing::{create_test_model, send_key};
 
 fn picker() -> Model {
@@ -80,7 +80,7 @@ fn the_emoji_to_hide_is_shown_framed() {
     use toxxi_testing::{buffer_to_string, configure_insta};
 
     let clock =
-        toxxi::time::FakeTimeProvider::new(std::time::Instant::now(), std::time::UNIX_EPOCH);
+        tox_client::time::FakeTimeProvider::new(std::time::Instant::now(), std::time::UNIX_EPOCH);
     let mut model = create_test_model().with_time_provider(std::sync::Arc::new(clock));
     send_key(&mut model, KeyCode::Char('e'), KeyModifiers::CONTROL);
     send_key(&mut model, KeyCode::Right, KeyModifiers::empty());

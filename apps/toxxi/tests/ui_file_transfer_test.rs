@@ -1,7 +1,9 @@
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::{FileTransferProgress, MessageStatus, TransferStatus, WindowId};
+use tox_client::msg::{IOEvent, ToxEvent};
 use toxcore::types::{FileId, MessageType, PublicKey};
-use toxxi::model::{FileTransferProgress, MessageStatus, TransferStatus, WindowId};
-use toxxi::msg::{IOEvent, Msg, ToxEvent};
+use toxxi::model::Windows;
+use toxxi::msg::Msg;
 use toxxi::ui::draw;
 use toxxi::update::update;
 use toxxi_testing::{add_test_friend, create_test_model};
@@ -68,12 +70,12 @@ fn test_ui_inline_file_transfer_card() {
     let window_id = WindowId::Friend(pk);
     let file_id = FileId([0u8; 32]);
     if let Some(conv) = model.domain.conversations.get_mut(&window_id) {
-        conv.messages.push(toxxi::model::Message {
-            internal_id: toxxi::model::InternalMessageId(1),
+        conv.messages.push(tox_client::model::Message {
+            internal_id: tox_client::model::InternalMessageId(1),
             sender: "Alice".to_string(),
             sender_pk: None,
             is_self: false,
-            content: toxxi::model::MessageContent::FileTransfer {
+            content: tox_client::model::MessageContent::FileTransfer {
                 file_id: Some(file_id),
                 name: "image.png".to_string(),
                 size: 1024,
@@ -384,7 +386,9 @@ fn test_ui_ignore_finished_transfer_interaction() {
 
     // does nothing.
     let has_cancel = cmds.iter().any(|cmd| {
-        if let toxxi::msg::Cmd::Tox(toxxi::msg::ToxAction::FileControl(f, fn_id, ctrl)) = cmd {
+        if let tox_client::msg::Cmd::Tox(tox_client::msg::ToxAction::FileControl(f, fn_id, ctrl)) =
+            cmd
+        {
             *f == pk && *fn_id == file_id && *ctrl == toxcore::types::FileControl::Cancel
         } else {
             false

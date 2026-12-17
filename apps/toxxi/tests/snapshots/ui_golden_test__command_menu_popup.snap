@@ -20,7 +20,7 @@ Contacts                │Alice - Happy
 │  /clear        [all | system]             Clear the current window's messages│
 │  /close         Close the current window (and leave if it's a group or confe…│
 │  /conference   create | join ... | invite ...              Manage conferences│
-│  /device       pair | allow <friend> | remove <device> | list | name [name] …│
+│  /device       pair | allow <friend> | remove <device> | list | map | name [n│
 │  /emoji        [hide|show <group>]  Hide or show a group of emojis this term…│
 │  /file         send [friend] <path> | accept ...        Manage file transfers│
 ╰─────────────────────────────────────────────────── (1/36) [Tab] to complete ─╯

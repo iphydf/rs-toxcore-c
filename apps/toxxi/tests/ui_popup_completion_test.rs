@@ -1,7 +1,8 @@
 use crossterm::event::{KeyCode, KeyModifiers};
+use tox_client::model::{PeerId, PeerInfo, WindowId};
 use toxcore::tox::{GroupNumber, UserStatus};
 use toxcore::types::PublicKey;
-use toxxi::model::{Model, PeerId, PeerInfo, WindowId};
+use toxxi::model::{Model, Windows};
 use toxxi_testing::{create_test_model, send_key};
 
 fn get_input_text(model: &Model) -> String {

@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
+use tox_client::msg::ToxEvent;
 use toxcore::types::MessageType;
-use toxxi::msg::{Msg, ToxEvent};
+use toxxi::msg::Msg;
 use toxxi_testing::tester::TestClient;
 
 #[tokio::test]
@@ -40,12 +41,12 @@ async fn test_repro_persistence_loss() {
 
     // The I/O task keeps it in the event log, on disk, soon.
     let kept = || {
-        toxxi::sync::store::read_log(&client.temp_dir.path().join(toxxi::sync::store::EVENTS_FILE))
+        tox_client::sync::store::read_log(&client.temp_dir.path().join(tox_client::sync::store::EVENTS_FILE))
             .expect("Failed to read the event log")
             .iter()
             .any(|record| matches!(
-                toxxi::sync::event::Event::decode(record).map(|event| event.content),
-                Ok(toxxi::sync::event::Content::Received { message, .. }) if message == b"Message After Quit"
+                tox_client::sync::event::Event::decode(record).map(|event| event.content),
+                Ok(tox_client::sync::event::Content::Received { message, .. }) if message == b"Message After Quit"
             ))
     };
     let start = Instant::now();

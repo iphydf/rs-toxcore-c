@@ -83,6 +83,15 @@ pub enum ChatId {
     Conference(ConferenceId) = 1,
 }
 
+/// An account that a client holds. `account` is the key of its home, and `home`
+/// is true if the client is that home.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, ToxProto)]
+pub struct HeldAccount {
+    pub account: PublicKey,
+    pub name: String,
+    pub home: bool,
+}
+
 /// Kind of chat that a `ChatId` refers to.
 #[derive(Debug, Clone, PartialEq, Eq, ToxProto)]
 #[repr(u8)]
@@ -353,6 +362,15 @@ pub enum Content {
         key: Vec<u8>,
         auth: Vec<u8>,
     } = 83,
+    /// Describes `device`: the client `app`, the `host` (device name of a phone,
+    /// host name of a computer), the `os` and the `accounts` the client holds.
+    DeviceInfo {
+        device: PublicKey,
+        app: String,
+        host: String,
+        os: String,
+        accounts: Vec<HeldAccount>,
+    } = 84,
     /// From a newer version: stored and passed on, but not understood.
     #[tox(catch_all)]
     Unknown {
@@ -404,6 +422,7 @@ impl Content {
             | Content::InviteToChat { .. }
             | Content::ChatJoined { .. }
             | Content::PushEndpoint { .. }
+            | Content::DeviceInfo { .. }
             | Content::Unknown { .. } => false,
         }
     }

@@ -1,7 +1,8 @@
 use chrono::{DateTime, FixedOffset, Local, TimeZone};
 use proptest::prelude::*;
+use tox_client::model::*;
 use toxcore::types::*;
-use toxxi::model::*;
+use toxxi::model::{FullState, LogFilters, WindowUiState};
 
 // Strategies for toxcore types
 fn arb_public_key() -> impl Strategy<Value = PublicKey> {
@@ -86,6 +87,7 @@ prop_compose! {
             status_message,
             connection,
             is_typing: false,
+            last_online: None,
         }
     }
 }

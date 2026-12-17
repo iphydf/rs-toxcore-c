@@ -1,5 +1,6 @@
+use tox_client::msg::{Cmd, ToxAction, ToxEvent};
 use toxcore::types::{FileId, PublicKey};
-use toxxi::msg::{Cmd, Msg, ToxAction, ToxEvent};
+use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::{add_test_friend, create_test_model};
 

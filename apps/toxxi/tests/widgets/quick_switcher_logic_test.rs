@@ -1,4 +1,4 @@
-use toxxi::model::WindowId;
+use tox_client::model::WindowId;
 use toxxi::widgets::{QuickSwitcherItem, QuickSwitcherState};
 
 #[test]

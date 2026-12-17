@@ -35,20 +35,6 @@ forwarded to the home to execute on Tox. Files, avatars, and calls still run on
 the home only. The original profile event log is archived as
 `events-<device key>.log`.
 
-## Android
-
-`android/` wraps toxxi in an Android app: toxxi runs in-process on a ratatui
-backend rendered by the Android view with soft keyboard input. See
-`android/build-native.sh` for prerequisites, then:
-
-```bash
-android/build-native.sh x86_64      # or arm64-v8a, into app/src/main/jniLibs
-(cd android && ./gradlew assembleDebug)
-```
-
-New profiles start with UDP disabled. Run `/link` to connect the app to a home
-toxxi instance running on a server.
-
 ## Development
 
 Toxxi uses a Registry-Based Architecture. To add a new command, add a new

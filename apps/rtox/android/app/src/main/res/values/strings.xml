@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">rTox</string>
+    <string name="running">Online while rTox runs</string>
+    <string name="running_channel">Running</string>
+    <string name="messages_channel">Messages</string>
+    <string name="calls_channel">Calls</string>
+    <string name="calling">is calling</string>
+    <string name="unreadable">Can\'t read the file</string>
+</resources>

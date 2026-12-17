@@ -1,12 +1,14 @@
 use crossterm::event::{Event as CrosstermEvent, KeyCode, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use tox_client::model::{ConsoleMessageType, FriendInfo, PeerId, WindowId};
+use tox_client::msg::{AppCmd, Cmd, SystemEvent, ToxAction, ToxEvent};
 use toxcore::tox::{
     ConferenceNumber, ConferencePeerNumber, GroupNumber, GroupPeerNumber, UserStatus,
 };
 use toxcore::types::{ConferenceId, GroupChatId, GroupRole, LogLevel, MessageType, PublicKey};
-use toxxi::model::{ConsoleMessageType, FriendInfo, Model, PeerId, WindowId};
-use toxxi::msg::{AppCmd, Cmd, Msg, SystemEvent, ToxAction, ToxEvent};
+use toxxi::model::{Model, Windows};
+use toxxi::msg::Msg;
 use toxxi::ui::draw;
 use toxxi::update::{shows, update};
 use toxxi_testing as testing;
@@ -267,6 +269,7 @@ fn test_handle_query_command() {
             status_message: "".to_string(),
             connection: toxcore::tox::Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -468,6 +471,7 @@ fn test_handle_whois_command() {
             status_message: "Testing".to_string(),
             connection: toxcore::tox::Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -932,7 +936,7 @@ fn test_handle_clear_and_pop_commands() {
     model.set_active_window(1);
 
     for i in 0..3 {
-        model.add_info_message(toxxi::model::MessageContent::Text(format!(
+        model.add_info_message(tox_client::model::MessageContent::Text(format!(
             "System message {}",
             i
         )));
@@ -981,7 +985,7 @@ fn test_handle_clear_and_pop_commands() {
         1
     ); // All system removed, only "hi" left
 
-    model.add_info_message(toxxi::model::MessageContent::Text("noise".to_owned()));
+    model.add_info_message(tox_client::model::MessageContent::Text("noise".to_owned()));
     assert_eq!(
         model
             .domain
@@ -1103,6 +1107,7 @@ fn test_friend_remove_command_displays_info() {
             status_message: "Online".to_string(),
             connection: toxcore::tox::Connection::Udp,
             is_typing: false,
+            last_online: None,
         },
     );
     model.ensure_friend_window(pk_obj);
@@ -1419,7 +1424,7 @@ fn test_reconcile_deduplicates_peers() {
     if let Some(conv) = model.domain.conversations.get_mut(&window_id) {
         // Seed duplicate peer entries to simulate corrupt saved state.
         for i in 0..3 {
-            conv.peers.push(toxxi::model::PeerInfo {
+            conv.peers.push(tox_client::model::PeerInfo {
                 id: PeerId(pk),
                 name: format!("Peer {}", i),
                 role: None,
@@ -1604,7 +1609,7 @@ fn test_multiline_command_execution() {
     send_key(&mut model, KeyCode::Enter, KeyModifiers::CONTROL);
 
     let help_msg = model.domain.console_messages.back().unwrap();
-    if let toxxi::model::MessageContent::List(items) = &help_msg.content {
+    if let tox_client::model::MessageContent::List(items) = &help_msg.content {
         assert!(items[0].contains("Available commands:"));
     } else {
         panic!("Expected help message list, got {:?}", help_msg.content);
@@ -1791,7 +1796,7 @@ fn test_private_messages_read_as_private() {
         .get_mut(&WindowId::Group(chat_id))
         .unwrap()
         .peers
-        .push(toxxi::model::PeerInfo {
+        .push(tox_client::model::PeerInfo {
             id: PeerId(bob),
             name: "Bob".to_owned(),
             role: Some(GroupRole::User),

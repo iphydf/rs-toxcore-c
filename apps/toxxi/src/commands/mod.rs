@@ -1,8 +1,10 @@
 use std::sync::LazyLock;
 
-use crate::model::{MessageContent, Model};
-use crate::msg::Cmd;
+use tox_client::model::MessageContent;
+
+use crate::model::Model;
 use crate::widgets::command_menu::Command;
+use tox_client::msg::Cmd;
 use toxcore::types::PublicKey;
 
 pub mod account;
@@ -22,7 +24,7 @@ pub fn friend_arg(model: &mut Model, arg: &str) -> Option<PublicKey> {
         .iter()
         .filter(|(pk, info)| {
             info.name.to_lowercase() == arg_lower
-                || crate::utils::encode_hex(&pk.0).starts_with(&arg_lower)
+                || tox_client::utils::encode_hex(&pk.0).starts_with(&arg_lower)
         })
         .map(|(pk, info)| (info.name.as_str(), *pk))
         .collect();
@@ -33,7 +35,7 @@ pub fn friend_arg(model: &mut Model, arg: &str) -> Option<PublicKey> {
         _ => {
             let friends: Vec<_> = found
                 .iter()
-                .map(|(name, pk)| format!("{} {}", crate::utils::short_key(pk), name))
+                .map(|(name, pk)| format!("{} {}", tox_client::utils::short_key(pk), name))
                 .collect();
             format!("{arg} could be: {}", friends.join(", "))
         }

@@ -5,11 +5,12 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value as J, json};
 use tox_proto::Kept;
 use tox_sync::account::{AccountState, InviteStatus};
-use tox_sync::event::{BlobId, ChatId, ChatKind, Content, Event, EventId, GraphId};
+use tox_sync::event::{BlobId, ChatId, ChatKind, Content, Event, EventId, GraphId, HeldAccount};
 use tox_sync::fact::{
     CallState, Connection, Facts, Privacy, Role, Subject, UserStatus, Value, VoiceState,
 };
@@ -20,6 +21,7 @@ use tox_sync::replica::Replica;
 use tox_sync::session;
 use tox_sync::setting::{Mute, PictureEncoding, PictureFormat, Scope, Setting};
 use tox_sync::store::EventStore;
+use tox_sync::wake::Unconfirmed;
 use toxcore::types::{Address, ConferenceId, FileId, GroupChatId, MessageType, PublicKey};
 
 /// Upper bound on session message rounds before assuming non-termination.
@@ -69,6 +71,11 @@ fn test_view() {
 #[test]
 fn test_home() {
     run("home.json", include_str!("../conformance/home.json"), home);
+}
+
+#[test]
+fn test_wake() {
+    run("wake.json", include_str!("../conformance/wake.json"), wake);
 }
 
 #[test]
@@ -271,6 +278,27 @@ fn flag(j: &J) -> bool {
     j.as_bool().expect("bool")
 }
 
+/// Reads the accounts of a client. Cases without them have none.
+fn held(j: &J) -> Vec<HeldAccount> {
+    j.as_array().map_or_else(Vec::new, |accounts| {
+        accounts
+            .iter()
+            .map(|a| HeldAccount {
+                account: pk(&a["account"]),
+                name: text(&a["name"]),
+                home: flag(&a["home"]),
+            })
+            .collect()
+    })
+}
+
+fn held_json(accounts: &[HeldAccount]) -> J {
+    accounts
+        .iter()
+        .map(|a| json!({"account": hex(&a.account.0), "name": a.name, "home": a.home}))
+        .collect()
+}
+
 fn opt<T>(j: &J, read: impl Fn(&J) -> T) -> Option<T> {
     (!j.is_null()).then(|| read(j))
 }
@@ -414,6 +442,7 @@ fn value(j: &J) -> Value {
         "call_relay" => Value::CallRelay(flag(v)),
         "self_key" => Value::SelfKey(pk(v)),
         "avatar" => Value::Avatar(opt(v, |b| BlobId(b32(b)))),
+        "last_online" => Value::LastOnline(uint(v)),
         other => panic!("not a value: {other}"),
     }
 }
@@ -485,6 +514,7 @@ fn value_json(value: &Value) -> J {
         Value::CallRelay(v) => json!({"call_relay": v}),
         Value::SelfKey(v) => json!({"self_key": hex(&v.0)}),
         Value::Avatar(v) => json!({"avatar": v.map(|b| hex(&b.0))}),
+        Value::LastOnline(v) => json!({"last_online": v}),
         Value::Unknown { .. } => unknown,
     }
 }
@@ -743,6 +773,13 @@ fn content(j: &J) -> Content {
             key: bytes(&c["key"]),
             auth: bytes(&c["auth"]),
         },
+        "device_info" => Content::DeviceInfo {
+            device: pk(&c["device"]),
+            app: text(&c["app"]),
+            host: text(&c["host"]),
+            os: text(&c["os"]),
+            accounts: held(&c["accounts"]),
+        },
         other => panic!("not content: {other}"),
     }
 }
@@ -998,6 +1035,19 @@ fn content_json(content: &Content) -> J {
             "key": hex(key),
             "auth": hex(auth),
         }}),
+        Content::DeviceInfo {
+            device,
+            app,
+            host,
+            os,
+            accounts,
+        } => json!({"device_info": {
+            "device": hex(&device.0),
+            "app": app,
+            "host": host,
+            "os": os,
+            "accounts": held_json(accounts),
+        }}),
         Content::Unknown { discriminant, .. } => json!({"unknown": discriminant}),
     }
 }
@@ -1245,6 +1295,19 @@ fn state_json(state: &AccountState) -> J {
                     "url": push.url,
                     "key": hex(&push.key),
                     "auth": hex(&push.auth),
+                }))
+                .collect()
+        ),
+        "device_infos": sorted(
+            state
+                .device_infos
+                .iter()
+                .map(|(device, info)| json!({
+                    "device": hex(&device.0),
+                    "app": info.app,
+                    "host": info.host,
+                    "os": info.os,
+                    "accounts": held_json(&info.accounts),
                 }))
                 .collect()
         ),
@@ -1643,6 +1706,43 @@ fn store(run: &mut Run, file: &mut J) {
     }
 }
 
+fn wake(run: &mut Run, file: &mut J) {
+    let base = Labels::of(file);
+    let defaults = file["defaults"].clone();
+    for case in cases(file, "wakes") {
+        let name = text(&case["name"]);
+        let mut labels = base.clone();
+        let pool = pool(run, &mut labels, &defaults, case);
+        let store = pool.store(&case["store"]);
+        let start = Instant::now();
+        let at = |j: &J| start + Duration::from_millis(uint(j));
+        let mut unconfirmed = Unconfirmed::default();
+        for step in case["steps"].as_array_mut().unwrap() {
+            let (action, spec) = variant_of_step(step);
+            let spec = labels.resolve(&spec);
+            match action.as_str() {
+                "sent" => {
+                    unconfirmed.sent(pk(&spec["device"]), id(&spec["event"]), at(&spec["at"]))
+                }
+                "heads" => {
+                    unconfirmed.confirmed(&store, &pk(&spec["device"]), &ids(&spec["heads"]))
+                }
+                "due" => {
+                    let wakes = unconfirmed
+                        .due(at(&spec))
+                        .iter()
+                        .map(|(device, event)| json!({"device": hex(&device.0), "event": hex(&event.0)}))
+                        .collect();
+                    run.expect(&labels, &name, step, "wakes", sorted(wakes));
+                    let next = unconfirmed.next().map(|next| (next - start).as_millis());
+                    run.expect(&labels, &name, step, "next", json!(next));
+                }
+                other => panic!("not a step: {other}"),
+            }
+        }
+    }
+}
+
 /// Generates event bytes for view conformance cases. Chat views are verified by
 /// client-specific test runners.
 fn view(run: &mut Run, file: &mut J) {
@@ -1706,6 +1806,8 @@ fn session_cases(run: &mut Run, file: &mut J) {
                 "receive" => {
                     let replies = replica.received(&mut store, message(&labels.resolve(&spec)));
                     run.expect(&labels, &name, step, "replies", replies_json(&replies));
+                    let caught_up = json!(replica.caught_up());
+                    run.expect(&labels, &name, step, "caught_up", caught_up);
                 }
                 "offline" => replica.offline(),
                 "home_add" => {
@@ -1746,6 +1848,8 @@ fn session_cases(run: &mut Run, file: &mut J) {
                     }
                     run.expect(&labels, &name, step, "replica", counts_json(&store));
                     run.expect(&labels, &name, step, "home", counts_json(&home));
+                    let caught_up = json!(replica.caught_up());
+                    run.expect(&labels, &name, step, "caught_up", caught_up);
                 }
                 other => panic!("not a step: {other}"),
             }
@@ -1755,7 +1859,16 @@ fn session_cases(run: &mut Run, file: &mut J) {
 
 /// Returns the action of a step: the key that isn't a result.
 fn variant_of_step(step: &J) -> (String, J) {
-    const RESULTS: [&str; 5] = ["replies", "event", "push", "replica", "home"];
+    const RESULTS: [&str; 8] = [
+        "replies",
+        "event",
+        "push",
+        "replica",
+        "home",
+        "wakes",
+        "next",
+        "caught_up",
+    ];
     let map: &Map<String, J> = step.as_object().unwrap();
     let (action, spec) = map
         .iter()

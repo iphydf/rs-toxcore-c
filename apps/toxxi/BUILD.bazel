@@ -2,7 +2,7 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_clippy", "rust_library",
 load("//rs-toxcore-c/linter:defs.bzl", "rust_tokstyle")
 
 COMMON_DEPS = [
-    "//rs-toxcore-c:tox_sync",
+    "//rs-toxcore-c/client:tox_client",
     "//rs-toxcore-c:toxcore",
     "@crates//:ratatui",
     "@crates//:crossterm",
@@ -11,13 +11,9 @@ COMMON_DEPS = [
     "@crates//:unicode-segmentation",
     "@crates//:clap",
     "@crates//:directories",
-    "@crates//:chrono",
-    "@crates//:chrono-tz",
     "@crates//:serde",
     "@crates//:serde_json",
-    "@crates//:reqwest",
     "@crates//:ring",
-    "@crates//:regex",
     "@crates//:rand",
     "@crates//:tokio",
     "@crates//:resvg",
@@ -26,6 +22,7 @@ COMMON_DEPS = [
 ]
 
 TEST_DEPS = [
+    "@crates//:chrono",
     "@crates//:insta",
     "@crates//:proptest",
     "@crates//:tempfile",
@@ -91,6 +88,7 @@ BENCH_SRCS = glob(["benches/*.rs"])
         edition = "2024",
         deps = COMMON_DEPS + [
             ":toxxi_lib",
+            "@crates//:chrono",
             "@crates//:criterion",
         ],
     )

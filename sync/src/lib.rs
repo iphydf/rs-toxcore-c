@@ -27,3 +27,4 @@ pub mod replica;
 pub mod session;
 pub mod setting;
 pub mod store;
+pub mod wake;
