@@ -1,13 +1,15 @@
 use std::sync::mpsc;
 use std::time::Duration;
 use tempfile::TempDir;
+use tox_client::config::Config;
+use tox_client::model::{DomainState, WindowId};
+use tox_client::msg::{Cmd, ToxAction};
+use tox_client::worker;
 use toxcore::tox::Address;
 use toxcore::types::PublicKey;
-use toxxi::config::Config;
-use toxxi::model::{DomainState, Model, WindowId};
-use toxxi::msg::{Cmd, Msg, ToxAction};
+use toxxi::model::{Model, UiState, Windows};
+use toxxi::msg::Msg;
 use toxxi::update;
-use toxxi::worker;
 
 fn run_command(model: &mut Model, cmd: &str, tx_tox_action: &mpsc::Sender<ToxAction>) {
     let cmds = update::handle_command(model, cmd);
@@ -78,7 +80,7 @@ async fn test_persistence_real_tox_instance() {
             ..Default::default()
         };
 
-        let mut model = Model::new(domain, config.clone(), config.clone());
+        let mut model = Model::new(domain, config.clone(), config.clone(), UiState::new());
         model.reconcile(
             initial_state.friends,
             initial_state.groups,
@@ -90,13 +92,16 @@ async fn test_persistence_real_tox_instance() {
         let (tx_io, _rx_io) = mpsc::channel();
 
         let handle = worker::spawn_tox(
-            tx_msg.clone(),
-            tx_io,
-            rx_tox_action,
+            worker::Channels {
+                tx: tx_msg.clone(),
+                tx_io,
+                actions: rx_tox_action,
+            },
             Some(savedata_path.clone()),
             &config,
             vec![],
             config_dir.clone(),
+            tox_client::call_bridge::Media::default(),
         );
 
         // Wait for the worker to start.
@@ -122,7 +127,7 @@ async fn test_persistence_real_tox_instance() {
         );
 
         let pk2 = friend_addresses[1].public_key();
-        let cmd = format!("/friend remove {}", toxxi::utils::short_key(&pk2));
+        let cmd = format!("/friend remove {}", tox_client::utils::short_key(&pk2));
         run_command(&mut model, &cmd, &tx_tox_action);
 
         process_events(
@@ -197,7 +202,7 @@ async fn test_conference_persistence() {
             ..Default::default()
         };
 
-        let mut model = Model::new(domain, config.clone(), config.clone());
+        let mut model = Model::new(domain, config.clone(), config.clone(), UiState::new());
         model.reconcile(
             initial_state.friends,
             initial_state.groups,
@@ -209,13 +214,16 @@ async fn test_conference_persistence() {
         let (tx_io, _rx_io) = mpsc::channel();
 
         let handle = worker::spawn_tox(
-            tx_msg.clone(),
-            tx_io,
-            rx_tox_action,
+            worker::Channels {
+                tx: tx_msg.clone(),
+                tx_io,
+                actions: rx_tox_action,
+            },
             Some(savedata_path.clone()),
             &config,
             vec![],
             config_dir.clone(),
+            tox_client::call_bridge::Media::default(),
         );
 
         process_events(

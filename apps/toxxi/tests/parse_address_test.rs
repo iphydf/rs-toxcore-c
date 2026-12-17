@@ -1,4 +1,4 @@
-use toxxi::utils::parse_address;
+use tox_client::utils::parse_address;
 
 /// A valid Tox ID.
 const ID: &str = "ed8a3ff5c756546a912eaabd0ee9381aba9c47f18af24c4725073441a84f3a276b8a74d7eb88";
@@ -45,7 +45,7 @@ fn checks_the_checksum() {
 #[test]
 fn says_how_long_other_ids_are() {
     assert_eq!(
-        toxxi::utils::parse_id::<32>("56a1", "a group's chat ID").unwrap_err(),
+        tox_client::utils::parse_id::<32>("56a1", "a group's chat ID").unwrap_err(),
         "it has 4 characters, a group's chat ID has 64"
     );
 }

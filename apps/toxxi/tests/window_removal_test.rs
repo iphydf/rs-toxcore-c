@@ -1,7 +1,8 @@
 use crossterm::event::{KeyCode, KeyModifiers};
+use tox_client::model::WindowId;
+use tox_client::msg::{Cmd, ToxAction};
 use toxcore::types::PublicKey;
-use toxxi::model::WindowId;
-use toxxi::msg::{Cmd, ToxAction};
+use toxxi::model::Windows;
 use toxxi::update::handle_enter;
 use toxxi_testing::{add_test_friend, create_test_model, send_key};
 
@@ -28,7 +29,7 @@ fn removing_an_earlier_friend_keeps_us_in_our_chat() {
 
     handle_enter(
         &mut model,
-        &format!("/friend remove {}", toxxi::utils::short_key(&A)),
+        &format!("/friend remove {}", tox_client::utils::short_key(&A)),
     );
     assert!(!model.domain.friends.contains_key(&A));
     assert_eq!(model.active_window_id(), WindowId::Friend(C));
@@ -58,7 +59,7 @@ fn removing_the_friend_shown_shows_a_window_still_there() {
 
     handle_enter(
         &mut model,
-        &format!("/friend remove {}", toxxi::utils::short_key(&B)),
+        &format!("/friend remove {}", tox_client::utils::short_key(&B)),
     );
     assert!(model.ui.window_ids.contains(&model.active_window_id()));
     assert_ne!(model.active_window_id(), WindowId::Friend(B));

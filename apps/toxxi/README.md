@@ -4,11 +4,53 @@ A Terminal Tox Client (TUI).
 
 ## Features
 
--   **TUI Mode**: A full-featured terminal interface based on `ratatui` and
-    `crossterm`.
--   **Dynamic Help**: Built-in command registry providing automatic help.
--   **Event Tracking**: Real-time monitoring of network events, read receipts,
-    and status changes.
+The toxcore features and how to use them in toxxi. "Todo" marks the ones toxxi
+can't do yet. `/help` lists all commands with their arguments.
+
+| Area        | Feature                                                | How                                                                                       |
+| ----------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Profile     | Name                                                   | `/nick [name]`                                                                            |
+|             | Status message                                         | `/status [message]`                                                                       |
+|             | Away and busy                                          | `/status_type <online\|away\|busy>`                                                       |
+|             | Tox ID as a QR code                                    | `/qr`                                                                                     |
+|             | New nospam                                             | `/nospam new`                                                                             |
+|             | Avatar                                                 | Todo                                                                                      |
+|             | Profile encryption                                     | Todo                                                                                      |
+|             | Export the secret key                                  | Todo                                                                                      |
+| Friends     | Add and remove                                         | `/friend add <tox id> [message]`, `/friend remove <friend>`                               |
+|             | List and info                                          | `/friends`, `/whois [friend]`                                                             |
+|             | Requests                                               | `/pending`, `/accept [index]`, `/reject [index]`                                          |
+| Messages    | Chat with a friend                                     | `/query <friend>`, `/msg <friend> <text>`                                                 |
+|             | Actions                                                | `/me <action>`                                                                            |
+|             | Typing and read receipts                               | Shown in the chat                                                                         |
+| Files       | Send and receive                                       | `/file send [friend] <path>`, `/file accept <friend> <file id>`                           |
+|             | Pause, resume and cancel                               | `/file pause`, `/file resume`, `/file cancel`, `/file list`                               |
+| Calls       | Audio and video                                        | Todo                                                                                      |
+| Groups      | Create and join                                        | `/group create [name]`, `/group join <chat id> [name] [password]`                         |
+|             | Invite and accept invites                              | `/group invite <friend>`, `/accept [index] [password]`                                    |
+|             | Topic                                                  | `/topic <topic>`                                                                          |
+|             | Private messages                                       | `/whisper <peer> <text>`                                                                  |
+|             | Ignore peers                                           | `/ignore <peer>`, `/unignore <peer>`                                                      |
+|             | Peer roles                                             | Shown in the peer list                                                                    |
+|             | Leave                                                  | `/close`                                                                                  |
+|             | Kick peers and set roles                               | Todo, the worker in `client/` can do it                                                   |
+|             | Privacy, peer limit, password, topic lock, voice state | Todo, the worker can set them                                                             |
+|             | Disconnect without leaving                             | Todo                                                                                      |
+|             | Peer connection type                                   | Todo                                                                                      |
+|             | Custom packets                                         | Todo                                                                                      |
+| Conferences | Create, join and invite                                | `/conference create`, `/conference join <friend> <cookie>`, `/conference invite <friend>` |
+|             | Topic and leave                                        | `/topic <topic>`, `/close`                                                                |
+|             | Offline peers                                          | Todo                                                                                      |
+|             | Audio                                                  | Todo                                                                                      |
+| Devices     | Link to an account                                     | `/link <link>`, see below                                                                 |
+|             | Manage devices                                         | `/device pair\|allow\|remove\|list\|map\|name`                                            |
+| Network     | IPv6 and UDP                                           | `/set ipv6_enabled false`, `/set udp_enabled false`                                       |
+|             | Bootstrap nodes                                        | Fetched from nodes.tox.chat                                                               |
+|             | Proxy                                                  | Todo                                                                                      |
+|             | TCP relay                                              | Todo                                                                                      |
+|             | Hole punching and DHT announcements                    | Todo                                                                                      |
+|             | Show our UDP and TCP ports                             | Todo                                                                                      |
+|             | Lossy and lossless packets to friends                  | Todo                                                                                      |
 
 ## Running
 
@@ -34,20 +76,6 @@ status changes, friends, creating/joining/leaving chats, answering invites) are
 forwarded to the home to execute on Tox. Files, avatars, and calls still run on
 the home only. The original profile event log is archived as
 `events-<device key>.log`.
-
-## Android
-
-`android/` wraps toxxi in an Android app: toxxi runs in-process on a ratatui
-backend rendered by the Android view with soft keyboard input. See
-`android/build-native.sh` for prerequisites, then:
-
-```bash
-android/build-native.sh x86_64      # or arm64-v8a, into app/src/main/jniLibs
-(cd android && ./gradlew assembleDebug)
-```
-
-New profiles start with UDP disabled. Run `/link` to connect the app to a home
-toxxi instance running on a server.
 
 ## Development
 

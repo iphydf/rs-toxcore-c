@@ -1,5 +1,5 @@
 use crossterm::event::{Event as CrosstermEvent, KeyCode, KeyEvent, KeyModifiers};
-use toxxi::config::SystemMessageType;
+use tox_client::config::SystemMessageType;
 use toxxi::model::Model;
 use toxxi::msg::Msg;
 use toxxi::update::update;
@@ -80,7 +80,10 @@ fn test_set_invalid_key() {
     let mut model = create_test_model();
     send_command(&mut model, "/set nonexistent_key val");
     let last_msg = model.domain.console_messages.back().unwrap();
-    assert_eq!(last_msg.msg_type, toxxi::model::ConsoleMessageType::Error);
+    assert_eq!(
+        last_msg.msg_type,
+        tox_client::model::ConsoleMessageType::Error
+    );
     assert!(
         last_msg
             .content

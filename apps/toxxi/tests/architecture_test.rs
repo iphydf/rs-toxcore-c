@@ -1,8 +1,10 @@
 use std::sync::mpsc;
 use tokio::runtime::Runtime;
+use tox_client::model::{FileTransferProgress, TransferStatus};
+use tox_client::msg::{AppCmd, Cmd, IOAction, IOEvent, ToxEvent};
 use toxcore::types::{FileId, LogLevel, PublicKey};
-use toxxi::model::{FileTransferProgress, Model, TransferStatus};
-use toxxi::msg::{AppCmd, Cmd, IOAction, IOEvent, Msg, ToxEvent};
+use toxxi::model::Model;
+use toxxi::msg::Msg;
 use toxxi::update::{handle_command, update};
 use toxxi_testing::{self as testing, app_context};
 

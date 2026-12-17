@@ -1,5 +1,5 @@
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
-use toxxi::model::WindowId;
+use tox_client::model::WindowId;
 use toxxi::widgets::{QuickSwitcher, QuickSwitcherItem, QuickSwitcherState};
 use toxxi_testing::{buffer_to_string, configure_insta};
 

@@ -1,6 +1,7 @@
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::{ConsoleMessageType, WindowId};
 use toxcore::types::{LogLevel, MessageType};
-use toxxi::model::{ConsoleMessageType, WindowId};
+use toxxi::model::Windows;
 use toxxi::ui::draw;
 use toxxi_testing::create_test_model;
 

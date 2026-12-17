@@ -1,13 +1,13 @@
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use ratatui::{Terminal, backend::TestBackend};
 use std::hint::black_box;
+use tox_client::config::Config;
+use tox_client::model::{
+    DomainState, FriendInfo, InternalMessageId, Message, MessageContent, MessageStatus, WindowId,
+};
 use toxcore::tox::{Address, UserStatus};
 use toxcore::types::{MessageType, PublicKey};
-use toxxi::config::Config;
-use toxxi::model::{
-    DomainState, FriendInfo, InternalMessageId, Message, MessageContent, MessageStatus, Model,
-    WindowId,
-};
+use toxxi::model::{Model, UiState, Windows};
 use toxxi::ui;
 
 fn setup_model(msg_count: usize, friend_count: usize) -> Model {
@@ -36,11 +36,12 @@ fn setup_model(msg_count: usize, friend_count: usize) -> Model {
                 status_message: "Status".into(),
                 connection: toxcore::tox::Connection::None,
                 is_typing: false,
+                last_online: None,
             },
         );
     }
 
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
 
     // Populate session for Friend 0
     let pk0_bytes = [0u8; 32]; // 0 -> all zeros

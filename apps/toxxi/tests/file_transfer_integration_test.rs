@@ -1,6 +1,7 @@
+use tox_client::model::{MessageContent as DomainContent, WindowId};
+use tox_client::msg::ToxEvent;
 use toxcore::types::{FileId, PublicKey};
-use toxxi::model::{MessageContent as DomainContent, WindowId};
-use toxxi::msg::{Msg, ToxEvent};
+use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::{add_test_friend, create_test_model};
 
@@ -60,12 +61,12 @@ fn test_file_recv_adds_inline_message() {
         panic!("Expected FileTransfer content");
     }
 
-    let event = toxxi::msg::IOEvent::FileFinished(pk, file_id, None);
+    let event = tox_client::msg::IOEvent::FileFinished(pk, file_id, None);
     let _cmds = update(&mut model, Msg::IO(event));
 
     let conv = model.domain.conversations.get(&window_id).unwrap();
     let last_msg = conv.messages.last().unwrap();
-    assert_eq!(last_msg.status, toxxi::model::MessageStatus::Received);
+    assert_eq!(last_msg.status, tox_client::model::MessageStatus::Received);
 }
 
 #[test]
@@ -91,7 +92,7 @@ fn test_file_cancel_updates_status() {
     let window_id = WindowId::Friend(pk);
     let conv = model.domain.conversations.get(&window_id).unwrap();
     let last_msg = conv.messages.last().unwrap();
-    assert_eq!(last_msg.status, toxxi::model::MessageStatus::Failed);
+    assert_eq!(last_msg.status, tox_client::model::MessageStatus::Failed);
 }
 
 #[test]
@@ -102,7 +103,7 @@ fn test_file_started_outgoing_adds_inline_message() {
 
     add_test_friend(&mut model, pk);
 
-    let event = toxxi::msg::IOEvent::FileStarted(pk, file_id, "outgoing.pdf".into(), 2048);
+    let event = tox_client::msg::IOEvent::FileStarted(pk, file_id, "outgoing.pdf".into(), 2048);
     let _cmds = update(&mut model, Msg::IO(event));
 
     let window_id = WindowId::Friend(pk);

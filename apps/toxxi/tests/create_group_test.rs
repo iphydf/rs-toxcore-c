@@ -1,9 +1,10 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use toxxi::config::Config;
-use toxxi::msg::{Msg, SystemEvent, ToxAction, ToxEvent};
-use toxxi::worker;
+use tox_client::config::Config;
+use tox_client::msg::{SystemEvent, ToxAction, ToxEvent};
+use tox_client::worker;
+use toxxi::msg::Msg;
 
 #[tokio::test]
 async fn test_a_failed_create_makes_no_group() {
@@ -16,13 +17,16 @@ async fn test_a_failed_create_makes_no_group() {
     let (tx_tox_action, rx_tox_action) = mpsc::channel();
     let (tx_io, _rx_io) = mpsc::channel();
     let handle = worker::spawn_tox(
-        tx_msg,
-        tx_io,
-        rx_tox_action,
+        worker::Channels {
+            tx: tx_msg,
+            tx_io,
+            actions: rx_tox_action,
+        },
         Some(temp_dir.path().join("savedata.tox")),
         &config,
         vec![],
         temp_dir.path().to_path_buf(),
+        tox_client::call_bridge::Media::default(),
     );
 
     // Set a non-empty name before creating a group.

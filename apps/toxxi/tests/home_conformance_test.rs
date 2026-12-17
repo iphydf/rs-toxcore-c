@@ -1,20 +1,21 @@
 use serde_json::Value as J;
 use tempfile::TempDir;
+use tox_client::config::Config;
+use tox_client::model::{
+    ConferenceReconcileInfo, FriendInfo, GroupReconcileInfo, ToxSelfInfo, WindowId,
+};
+use tox_client::msg::{Cmd, IOAction, SendFailure, SystemEvent, ToxAction, ToxEvent};
+use tox_client::sync::event::{Content, Event, EventId, GraphId};
+use tox_client::sync::protocol::{Features, SessionMessage};
+use tox_client::sync::store::{EVENTS_FILE, append_log};
+use tox_client::utils::{decode_hex, parse_hex};
 use toxcore::tox::{
     Address, ConferenceNumber, Connection, FriendMessageId, GroupNumber, UserStatus,
 };
 use toxcore::types::{ConferenceId, GroupChatId, PublicKey};
-use toxxi::config::Config;
-use toxxi::model::{
-    ConferenceReconcileInfo, FriendInfo, GroupReconcileInfo, Model, ToxSelfInfo, WindowId,
-    load_or_initialize, save_state,
-};
-use toxxi::msg::{Cmd, IOAction, Msg, SendFailure, SystemEvent, ToxAction, ToxEvent};
-use toxxi::sync::event::{Content, Event, EventId};
-use toxxi::sync::protocol::{Features, SessionMessage};
-use toxxi::sync::store::{EVENTS_FILE, append_log};
+use toxxi::model::{Model, load_or_initialize, save_state};
+use toxxi::msg::Msg;
 use toxxi::update::{handle_command, update};
-use toxxi::utils::{decode_hex, parse_hex};
 
 /// toxxi shares no files in groups yet.
 const GROUP_FILES: bool = false;
@@ -34,6 +35,7 @@ fn friend(pk: PublicKey) -> FriendInfo {
         status_message: String::new(),
         connection: Connection::Udp,
         is_typing: false,
+        last_online: None,
     }
 }
 
@@ -215,10 +217,10 @@ fn outcome(file: &J, case: &J) -> (Option<String>, String) {
     let given = Msg::Tox(ToxEvent::SyncMessage(device, message));
     if case.get("away").is_none() {
         let (cmds, took) = handled(&mut home, given, &[]);
-        return (None, named(&cmds, took, device, id, &event));
+        return (None, named(&home, &cmds, took, id, &event));
     }
     let (cmds, took) = handled(&mut home, given, &away);
-    let waiting = match named(&cmds, took, device, id, &event).as_str() {
+    let waiting = match named(&home, &cmds, took, id, &event).as_str() {
         "dropped" => "waits".to_owned(),
         other => return (Some(other.to_owned()), other.to_owned()),
     };
@@ -238,12 +240,12 @@ fn outcome(file: &J, case: &J) -> (Option<String>, String) {
         cmds.extend(more);
         took |= sent;
     }
-    (Some(waiting), named(&cmds, took, device, id, &event))
+    (Some(waiting), named(&home, &cmds, took, id, &event))
 }
 
 /// Names the outcome of the event `id` of the device in `cmds`.
-fn named(cmds: &[Cmd], took: bool, device: PublicKey, id: EventId, event: &Event) -> String {
-    let replies = sent_to(cmds, device);
+fn named(home: &Home, cmds: &[Cmd], took: bool, id: EventId, event: &Event) -> String {
+    let replies = sent_to(cmds, home.device);
     let refused = replies.iter().any(|reply| match reply {
         SessionMessage::Events(events) => events.iter().any(|bytes| {
             matches!(Event::decode(bytes).map(|e| e.content),
@@ -257,8 +259,11 @@ fn named(cmds: &[Cmd], took: bool, device: PublicKey, id: EventId, event: &Event
         } => replies.contains(&SessionMessage::WantBlob(blob)),
         _ => false,
     };
+    let account = event.graph == GraphId::account(&home.m.domain.self_public_key());
     match (refused, took, fetches) {
         (true, _, _) => "refused",
+        _ if account && home.m.events.contains(&id) => "kept",
+        _ if account => "dropped",
         (_, true, _) => "sends",
         (_, _, true) => "fetches",
         _ => "dropped",

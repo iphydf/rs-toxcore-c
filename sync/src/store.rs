@@ -200,6 +200,29 @@ impl EventStore {
         found
     }
 
+    /// Returns whether `event` is one of `heads` or an ancestor of one.
+    pub fn reaches(&self, heads: &[EventId], event: &EventId) -> bool {
+        let Some(rank) = self.get(event).map(|e| e.rank) else {
+            return false;
+        };
+        let mut todo = heads.to_vec();
+        let mut seen = HashSet::new();
+        while let Some(id) = todo.pop() {
+            if id == *event {
+                return true;
+            }
+            // Parents have lower ranks than children. We stop below the rank of
+            // `event`.
+            if let Some(e) = self.get(&id)
+                && e.rank > rank
+                && seen.insert(id)
+            {
+                todo.extend(&e.parents);
+            }
+        }
+        false
+    }
+
     /// In the order last-writer-wins rules apply them: by rank, then ID.
     pub fn by_rank(&self, graph: &GraphId) -> Vec<(EventId, &Event)> {
         let mut ids: Vec<_> = self.graphs.get(graph).into_iter().flatten().collect();

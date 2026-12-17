@@ -48,8 +48,8 @@ async fn test_group_ignore_integration() {
     let chat_id = h.clients[alice_idx].model.session.group_numbers[&group_num];
 
     tlog!(h, "Alice inviting Bob and Charlie...");
-    let bob = toxxi::utils::short_key(&h.clients[bob_idx].tox_id.public_key());
-    let charlie = toxxi::utils::short_key(&h.clients[charlie_idx].tox_id.public_key());
+    let bob = tox_client::utils::short_key(&h.clients[bob_idx].tox_id.public_key());
+    let charlie = tox_client::utils::short_key(&h.clients[charlie_idx].tox_id.public_key());
 
     h.clients[alice_idx]
         .cmd(&format!("/group invite {}", bob))
@@ -79,7 +79,7 @@ async fn test_group_ignore_integration() {
                 .model
                 .domain
                 .conversations
-                .get(&toxxi::model::WindowId::Group(chat_id))
+                .get(&tox_client::model::WindowId::Group(chat_id))
                 .map(|c| c.peers.len())
                 .unwrap_or(0);
             alice_peers == 2
@@ -96,18 +96,18 @@ async fn test_group_ignore_integration() {
             .model
             .domain
             .conversations
-            .get(&toxxi::model::WindowId::Group(chat_id))
+            .get(&tox_client::model::WindowId::Group(chat_id))
             .unwrap();
         conv.peers.iter().find(|p| p.name == "Bob").unwrap().id.0
     };
-    let bob_pk_hex = toxxi::utils::encode_hex(&bob_group_pk.0);
+    let bob_pk_hex = tox_client::utils::encode_hex(&bob_group_pk.0);
 
     let group_window_idx = h.clients[alice_idx]
         .model
         .ui
         .window_ids
         .iter()
-        .position(|&w| w == toxxi::model::WindowId::Group(chat_id))
+        .position(|&w| w == tox_client::model::WindowId::Group(chat_id))
         .unwrap();
     h.clients[alice_idx].set_active_window(group_window_idx);
 
@@ -120,7 +120,7 @@ async fn test_group_ignore_integration() {
         .model
         .domain
         .conversations
-        .get(&toxxi::model::WindowId::Group(chat_id))
+        .get(&tox_client::model::WindowId::Group(chat_id))
         .unwrap();
     assert!(conv.ignored_peers.contains(&bob_group_pk));
 

@@ -7,7 +7,7 @@ use toxcore::types::PublicKey;
 
 use crate::event::{Content, EventId, GraphId};
 use crate::fact::Facts;
-use crate::protocol::{Features, SessionMessage};
+use crate::protocol::{Features, HeadsDigest, SessionMessage};
 use crate::session;
 use crate::store::EventStore;
 
@@ -29,7 +29,21 @@ pub struct Replica {
     below: HashSet<EventId>,
     // We asked for these parents by ID in this session.
     wanted: HashSet<EventId>,
+    // The digest of each graph in the `Summary` we sent this session.
+    sent: HashMap<GraphId, HeadsDigest>,
+    // The graphs and heads we still lack after the `Summary` from the home.
+    behind: Option<Behind>,
     live: Facts,
+}
+
+/// Graphs and heads a device still needs to match the home at session start.
+#[derive(Default)]
+struct Behind {
+    // Graphs with a different digest in the `Summary` from the home. A graph
+    // leaves once the home sends `Heads` for it.
+    graphs: HashSet<GraphId>,
+    // Heads named by the home that are missing here.
+    heads: HashSet<EventId>,
 }
 
 impl Replica {
@@ -42,6 +56,8 @@ impl Replica {
             asking: HashMap::new(),
             below: HashSet::new(),
             wanted: HashSet::new(),
+            sent: HashMap::new(),
+            behind: None,
             live: Facts::default(),
         }
     }
@@ -49,6 +65,17 @@ impl Replica {
     /// Returns true if the home is syncing with this device now.
     pub fn in_session(&self) -> bool {
         self.session
+    }
+
+    /// Return true once this device has all that the home had at session start
+    /// and no request is open.
+    pub fn caught_up(&self) -> bool {
+        self.session
+            && self.asking.is_empty()
+            && self
+                .behind
+                .as_ref()
+                .is_some_and(|behind| behind.graphs.is_empty() && behind.heads.is_empty())
     }
 
     pub fn live(&self) -> &Facts {
@@ -70,6 +97,8 @@ impl Replica {
         self.asking.clear();
         self.below.clear();
         self.wanted.clear();
+        self.sent.clear();
+        self.behind = None;
     }
 
     /// Asks for the page before the oldest events we have of a conversation.
@@ -154,7 +183,8 @@ impl Replica {
     }
 
     /// Processes an incoming message from the home device, inserts received
-    /// events into `store`, and returns outgoing replies.
+    /// events into `store`, and returns outgoing replies. The replies confirm
+    /// the received events, so send them only after saving the events.
     #[cfg_attr(tokstyle, tokstyle::pure)]
     pub fn received(
         &mut self,
@@ -172,7 +202,11 @@ impl Replica {
             // summary exchange alone will not trigger gap requests.
             let mut graphs: Vec<GraphId> = store.heads().map(|(graph, _)| *graph).collect();
             graphs.sort_by_key(|graph| graph.0);
-            let mut replies = vec![session::summary(store)];
+            let summary = session::summary(store);
+            if let SessionMessage::Summary(sent) = &summary {
+                self.sent = sent.iter().copied().collect();
+            }
+            let mut replies = vec![summary];
             for graph in graphs {
                 replies.extend(self.next(store, graph, false));
             }
@@ -190,9 +224,31 @@ impl Replica {
                 self.live.update(facts);
                 Vec::new()
             }
+            SessionMessage::Summary(ref theirs) => {
+                // The home answers our `Summary` with `Heads` for graphs that
+                // differ.
+                self.behind = Some(Behind {
+                    graphs: theirs
+                        .iter()
+                        .filter(|(graph, digest)| self.sent.get(graph) != Some(digest))
+                        .map(|(graph, _)| *graph)
+                        .collect(),
+                    heads: HashSet::new(),
+                });
+                session::answer(store, &message)
+            }
+            SessionMessage::Heads {
+                graph, ref heads, ..
+            } => {
+                if let Some(behind) = &mut self.behind {
+                    behind.graphs.remove(&graph);
+                    behind
+                        .heads
+                        .extend(heads.iter().filter(|head| !store.contains(head)));
+                }
+                session::answer(store, &message)
+            }
             message @ (SessionMessage::Hello { .. }
-            | SessionMessage::Summary(_)
-            | SessionMessage::Heads { .. }
             | SessionMessage::Want(_)
             | SessionMessage::History { .. }
             | SessionMessage::WantBlob(_)
@@ -219,8 +275,17 @@ impl Replica {
         }
         let ended: HashSet<EventId> = events.iter().map(|bytes| EventId::of(bytes)).collect();
         self.asking.retain(|_, end| !ended.contains(end));
+        if let Some(behind) = &mut self.behind {
+            behind.heads.retain(|head| !store.contains(head));
+        }
         let mut replies = Vec::new();
         for graph in came {
+            // Heads confirm the events to the home. It doesn't push confirmed
+            // events.
+            replies.push(SessionMessage::Heads {
+                graph,
+                heads: store.heads_of(&graph).to_vec(),
+            });
             replies.extend(self.next(store, graph, grew.contains(&graph)));
         }
         replies

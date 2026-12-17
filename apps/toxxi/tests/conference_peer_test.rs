@@ -1,7 +1,8 @@
+use tox_client::model::{PeerId, PeerInfo, WindowId};
+use tox_client::msg::ToxEvent;
 use toxcore::tox::{ConferenceNumber, ConferencePeerNumber, UserStatus};
 use toxcore::types::PublicKey;
-use toxxi::model::{PeerId, PeerInfo, WindowId};
-use toxxi::msg::{Msg, ToxEvent};
+use toxxi::msg::Msg;
 use toxxi::update::update;
 use toxxi_testing::create_test_model;
 

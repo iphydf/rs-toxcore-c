@@ -1,4 +1,18 @@
 use crossterm::event::{Event as CrosstermEvent, KeyCode, KeyEvent, KeyModifiers};
+use tox_client::config::Config;
+use tox_client::model::{
+    DomainState, FriendInfo, GroupSettings, MessageContent, MessageStatus, PeerId, PeerInfo,
+    PendingItem, WindowId,
+};
+use tox_client::msg::{Cmd, IOAction, IOEvent, SystemEvent, ToxAction, ToxEvent};
+use tox_client::sync::account::InviteStatus;
+use tox_client::sync::event::{BlobId, ChatId, ChatKind, Content, Event, EventId, GraphId};
+use tox_client::sync::fact::{CallState, Privacy, Role, Subject, Value};
+use tox_client::sync::files::file_id;
+use tox_client::sync::pairing::PairingCode;
+use tox_client::sync::protocol::{BLOB_FILE_KIND, CallAction, Features, SessionMessage};
+use tox_client::sync::setting::{MAX_SETTING, Mute, Scope, Setting, Variant};
+use tox_client::sync::store::EventStore;
 use toxcore::tox::{
     Address, ConferenceType, Connection, FriendMessageId, GroupNumber, GroupPeerNumber, UserStatus,
 };
@@ -6,20 +20,8 @@ use toxcore::types::{
     ConferenceId, FileControl, FileId, GroupChatId, GroupJoinFail, GroupPrivacyState, GroupRole,
     GroupVoiceState, LogLevel, MAX_MESSAGE_LENGTH, MessageType, PublicKey,
 };
-use toxxi::config::Config;
-use toxxi::model::{
-    DomainState, FriendInfo, GroupSettings, MessageContent, MessageStatus, Model, PeerId, PeerInfo,
-    PendingItem, WindowId,
-};
-use toxxi::msg::{Cmd, IOAction, IOEvent, Msg, SystemEvent, ToxAction, ToxEvent};
-use toxxi::sync::account::InviteStatus;
-use toxxi::sync::event::{BlobId, ChatId, ChatKind, Content, Event, EventId, GraphId};
-use toxxi::sync::fact::{CallState, Privacy, Role, Subject, Value};
-use toxxi::sync::files::file_id;
-use toxxi::sync::pairing::PairingCode;
-use toxxi::sync::protocol::{BLOB_FILE_KIND, CallAction, Features, SessionMessage};
-use toxxi::sync::setting::{MAX_SETTING, Mute, Scope, Setting, Variant};
-use toxxi::sync::store::EventStore;
+use toxxi::model::{Model, UiState, Windows};
+use toxxi::msg::Msg;
 use toxxi::update::{handle_command, update};
 
 const ME: PublicKey = PublicKey([0u8; 32]);
@@ -33,6 +35,7 @@ fn friend(name: &str, pk: PublicKey) -> FriendInfo {
         status_message: String::new(),
         connection: Connection::Udp,
         is_typing: false,
+        last_online: None,
     }
 }
 
@@ -82,14 +85,14 @@ fn test_device_syncs_the_account() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     for (name, pk) in [("Device", DEVICE), ("Bob", BOB)] {
         model.domain.friends.insert(pk, friend(name, pk));
     }
 
     let hello = SessionMessage::hello(Features::ACCOUNT_SYNC);
     // Build the home client Hello message.
-    let home = SessionMessage::hello(Features::ACCOUNT_SYNC.with(Features::REFUSALS));
+    let home = SessionMessage::hello(Features::ACCOUNT_SYNC);
     let allowed = handle_command(&mut model, "/device allow 01010101");
     assert!(
         allowed
@@ -180,7 +183,8 @@ fn test_the_accounts_devices_are_recorded() {
         sync_devices: vec![DEVICE],
         ..Config::default()
     };
-    let mut model = Model::new(domain, config.clone(), config);
+    let mut model = Model::new(domain, config.clone(), config, UiState::new());
+    model.app = "toxxi";
     model.domain.friends.insert(DEVICE, friend("Phone", DEVICE));
     model.record_account();
     assert_eq!(
@@ -267,7 +271,7 @@ fn test_a_device_goes_with_its_friend() {
         sync_devices: vec![DEVICE, BOB],
         ..Config::default()
     };
-    let mut model = Model::new(domain, config.clone(), config);
+    let mut model = Model::new(domain, config.clone(), config, UiState::new());
     model.domain.friends.insert(DEVICE, friend("Phone", DEVICE));
     model.record_account();
     assert!(model.account.devices.contains_key(&DEVICE));
@@ -281,8 +285,9 @@ fn test_a_device_goes_with_its_friend() {
         model.domain.console_messages.back().map(|m| &m.content),
         Some(&MessageContent::List(vec![
             "--- Devices ---".to_owned(),
-            format!("Phone {DEVICE}"),
-            format!("(not a friend) {BOB}"),
+            format!("Me (home, this one): online {ME}"),
+            format!("02020202: offline {BOB}"),
+            format!("Phone: online {DEVICE}"),
         ]))
     );
 
@@ -370,7 +375,7 @@ fn test_pairing_adds_a_device() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     handle_command(&mut model, "/device pair");
     let link = model.ui.qr.clone().unwrap();
     let code = PairingCode::from_hex(link.split("?pair=").nth(1).unwrap()).unwrap();
@@ -392,7 +397,7 @@ fn test_pairing_adds_a_device() {
     // Check that we answer a device Hello that comes before Tox reports the
     // device online.
     let hello = SessionMessage::hello(Features::ACCOUNT_SYNC);
-    let home = SessionMessage::hello(Features::ACCOUNT_SYNC.with(Features::REFUSALS));
+    let home = SessionMessage::hello(Features::ACCOUNT_SYNC);
     let replies = sent_to(&from(&mut model, DEVICE, hello.clone()), DEVICE);
     assert_eq!(replies[0], home);
     assert!(matches!(replies[1], SessionMessage::Summary(_)));
@@ -420,7 +425,7 @@ fn test_device_sends_a_message() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     for (name, pk) in [("Device", DEVICE), ("Bob", BOB)] {
         model.domain.friends.insert(pk, friend(name, pk));
     }
@@ -640,7 +645,7 @@ fn with_device_and_bob() -> Model {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     for (name, pk) in [("Device", DEVICE), ("Bob", BOB)] {
         model.domain.friends.insert(pk, friend(name, pk));
     }
@@ -715,7 +720,7 @@ fn test_our_names_and_keys_in_chats_are_recorded() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     let chat_id = GroupChatId([5u8; 32]);
     model.session.group_numbers.insert(GroupNumber(0), chat_id);
     model.ensure_group_window(chat_id);
@@ -776,7 +781,7 @@ fn test_devices_see_which_of_the_others_are_online() {
         sync_devices: vec![DEVICE, laptop],
         ..Config::default()
     };
-    let mut model = Model::new(domain, config.clone(), config);
+    let mut model = Model::new(domain, config.clone(), config, UiState::new());
     for (name, pk) in [("Phone", DEVICE), ("Laptop", laptop)] {
         model.domain.friends.insert(pk, friend(name, pk));
     }
@@ -784,10 +789,10 @@ fn test_devices_see_which_of_the_others_are_online() {
 
     let hello = SessionMessage::hello(Features::ACCOUNT_SYNC);
     let live = live_to_device(&from(&mut model, DEVICE, hello));
-    assert!(live.contains(&connection(toxxi::sync::fact::Connection::Udp)));
+    assert!(live.contains(&connection(tox_client::sync::fact::Connection::Udp)));
     let offline = Msg::Tox(ToxEvent::FriendStatus(laptop, Connection::None));
     let live = live_to_device(&settled(&mut model, offline));
-    assert!(live.contains(&connection(toxxi::sync::fact::Connection::None)));
+    assert!(live.contains(&connection(tox_client::sync::fact::Connection::None)));
 }
 
 #[test]
@@ -798,7 +803,7 @@ fn test_devices_see_members_and_change_tox() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     model
         .domain
         .friends
@@ -913,7 +918,7 @@ fn test_messages_keep_their_bytes() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     model.domain.friends.insert(BOB, friend("Bob", BOB));
     // Not all text: clients put other data into messages too.
     let bytes = b"hi\xff\0\x07".to_vec();
@@ -950,7 +955,7 @@ fn test_read_markers() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     for (name, pk) in [("Device", DEVICE), ("Bob", BOB)] {
         model.domain.friends.insert(pk, friend(name, pk));
     }
@@ -1056,7 +1061,7 @@ fn test_device_merges_chats_and_changes_settings() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     model
         .domain
         .friends
@@ -1255,14 +1260,83 @@ fn test_device_sends_a_file() {
         Msg::IO(IOEvent::FileFinished(BOB, sent, Some(blob))),
     );
     assert_eq!(model.events.graph(&chat).len(), events + 1);
-    assert_eq!(
-        ended(&model, &chat, file),
-        Some(Content::FileEnded {
-            file,
-            ok: true,
-            blob: Some(blob),
-        })
-    );
+    let sent = Content::FileEnded {
+        file,
+        ok: true,
+        blob: Some(blob),
+    };
+    assert_eq!(ended(&model, &chat, file), Some(sent.clone()));
+
+    // It's too late to cancel it now.
+    let messages = model.domain.conversations[&WindowId::Friend(BOB)]
+        .messages
+        .clone();
+    let cancel = device_cancel(&model, chat, file);
+    from(&mut model, DEVICE, SessionMessage::Events(vec![cancel]));
+    assert_eq!(ended(&model, &chat, file), Some(sent));
+    let after = &model.domain.conversations[&WindowId::Friend(BOB)].messages;
+    assert_eq!(*after, messages);
+}
+
+/// Return the event of the device for cancelling `file`.
+fn device_cancel(model: &Model, chat: GraphId, file: EventId) -> Vec<u8> {
+    let mut device = EventStore::default();
+    for (id, _) in model.events.by_rank(&chat) {
+        device.insert(model.events.bytes(&id).unwrap()).unwrap();
+    }
+    let content = Content::FileAnswered {
+        file,
+        accepted: false,
+    };
+    device.create(chat, DEVICE, 0, content).1
+}
+
+#[test]
+fn test_a_device_cancels_a_file_before_it_was_sent() {
+    let mut model = with_device_and_bob();
+    let chat = GraphId::friend(&ME, &BOB);
+    let blob = BlobId([9u8; 32]);
+    let (file, bytes) = device_file(chat, blob);
+    from(&mut model, DEVICE, SessionMessage::Events(vec![bytes]));
+    let offer = ToxEvent::FileRecv(DEVICE, file_id(&blob), BLOB_FILE_KIND, 3, String::new());
+    update(&mut model, Msg::Tox(offer));
+
+    let cancel = device_cancel(&model, chat, file);
+    let cmds = from(&mut model, DEVICE, SessionMessage::Events(vec![cancel]));
+    // The device can stop uploading the file.
+    let stop = ToxAction::FileControl(DEVICE, file_id(&blob), FileControl::Cancel);
+    assert!(cmds.contains(&Cmd::Tox(stop)));
+    let failed = Content::FileEnded {
+        file,
+        ok: false,
+        blob: None,
+    };
+    assert_eq!(ended(&model, &chat, file), Some(failed));
+}
+
+#[test]
+fn test_a_device_cancels_a_file_on_its_way_to_a_friend() {
+    let mut model = with_device_and_bob();
+    let chat = GraphId::friend(&ME, &BOB);
+    let blob = BlobId([9u8; 32]);
+    model.blobs.insert(blob);
+    let (file, bytes) = device_file(chat, blob);
+    let cmds = from(&mut model, DEVICE, SessionMessage::Events(vec![bytes]));
+    let sent = cmds.iter().find_map(|cmd| match cmd {
+        Cmd::Tox(ToxAction::FileSend { resume, .. }) => *resume,
+        _ => None,
+    });
+
+    let cancel = device_cancel(&model, chat, file);
+    let cmds = from(&mut model, DEVICE, SessionMessage::Events(vec![cancel]));
+    let stop = ToxAction::FileControl(BOB, sent.unwrap(), FileControl::Cancel);
+    assert!(cmds.contains(&Cmd::Tox(stop)));
+    let failed = Content::FileEnded {
+        file,
+        ok: false,
+        blob: None,
+    };
+    assert_eq!(ended(&model, &chat, file), Some(failed));
 }
 
 #[test]
@@ -1901,7 +1975,7 @@ fn test_a_device_allowed_online_starts_its_session() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     model
         .domain
         .friends
@@ -1982,7 +2056,7 @@ fn test_a_friends_avatar_is_kept() {
         Msg::Tox(ToxEvent::FileRecv(
             BOB,
             file_id(&blob),
-            toxxi::sync::avatars::FILE_KIND,
+            tox_client::sync::avatars::FILE_KIND,
             size,
             String::new(),
         ))
@@ -2009,7 +2083,7 @@ fn test_a_friends_avatar_is_kept() {
     assert!(update(&mut model, offer(0)).contains(&cancel));
     assert_eq!(avatar_of(&model, &Subject::Friend(BOB)), Some(None));
     // Also refuse avatars bigger than Tox allows.
-    let cmds = update(&mut model, offer(toxxi::sync::avatars::MAX_SIZE + 1));
+    let cmds = update(&mut model, offer(tox_client::sync::avatars::MAX_SIZE + 1));
     assert_eq!(cmds, vec![cancel]);
 }
 
@@ -2052,7 +2126,7 @@ fn test_devices_wish_for_the_accounts_avatar() {
     assert!(cmds.contains(&Cmd::IO(IOAction::SendBlob(
         BOB,
         blob,
-        toxxi::sync::avatars::FILE_KIND
+        tox_client::sync::avatars::FILE_KIND
     ))));
 }
 
@@ -2067,7 +2141,7 @@ fn test_friends_coming_online_are_told_there_is_no_avatar() {
         cmd,
         Cmd::Tox(ToxAction::FileSend {
             friend: BOB,
-            kind: toxxi::sync::avatars::FILE_KIND,
+            kind: tox_client::sync::avatars::FILE_KIND,
             size: 0,
             ..
         })
@@ -2082,7 +2156,7 @@ fn test_a_file_for_a_group_is_refused_and_later_messages_still_go() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     model
         .domain
         .friends
@@ -2096,15 +2170,6 @@ fn test_a_file_for_a_group_is_refused_and_later_messages_still_go() {
         DEVICE,
         SessionMessage::hello(Features::ACCOUNT_SYNC),
     );
-    // We tell devices that we refuse events we can't carry out, rather than
-    // drop them.
-    let Ok(Some(SessionMessage::Hello { features, .. })) =
-        SessionMessage::decode(&toxxi::sync::hello(&model.config, &DEVICE))
-    else {
-        panic!("no hello");
-    };
-    assert!(features.contains(Features::REFUSALS));
-
     let chat = ChatId::Group(chat_id).graph();
     let mut device = EventStore::default();
     let blob = BlobId([9u8; 32]);
@@ -2153,7 +2218,7 @@ fn test_private_messages_in_groups() {
         String::new(),
         UserStatus::None,
     );
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
     model
         .domain
         .friends

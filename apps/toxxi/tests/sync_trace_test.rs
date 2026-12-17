@@ -1,9 +1,9 @@
 use std::fs;
 
+use tox_client::sync::event::EventId;
+use tox_client::sync::protocol::SessionMessage;
+use tox_client::sync::trace::SyncTrace;
 use toxcore::types::PublicKey;
-use toxxi::sync::event::EventId;
-use toxxi::sync::protocol::SessionMessage;
-use toxxi::sync::trace::SyncTrace;
 
 #[test]
 fn records_each_message_with_its_kind_and_ids_but_not_its_content() {
@@ -26,7 +26,7 @@ fn records_each_message_with_its_kind_and_ids_but_not_its_content() {
         .lines()
         .map(|l| l.split(' ').skip(1).collect())
         .collect();
-    let event_id = &toxxi::utils::encode_hex(&EventId::of(&event).0)[..8];
+    let event_id = &tox_client::utils::encode_hex(&EventId::of(&event).0)[..8];
     assert_eq!(lines[0], ["in", "abababab", "Want", "1", "[01010101]"]);
     assert_eq!(
         lines[1],

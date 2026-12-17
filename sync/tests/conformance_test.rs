@@ -3,26 +3,29 @@
 //! `BLESS=1`, this writes its own results into the cases instead. README.md
 //! there describes the cases.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value as J, json};
 use tox_proto::Kept;
 use tox_sync::account::{AccountState, InviteStatus};
-use tox_sync::event::{BlobId, ChatId, ChatKind, Content, Event, EventId, GraphId};
+use tox_sync::event::{BlobId, ChatId, ChatKind, Content, Event, EventId, GraphId, HeldAccount};
 use tox_sync::fact::{
     CallState, Connection, Facts, Privacy, Role, Subject, UserStatus, Value, VoiceState,
 };
 use tox_sync::frame::{Reassembler, frames};
 use tox_sync::pairing::PairingCode;
+use tox_sync::preview::{Line, Preview, RECORD_SIZE};
 use tox_sync::protocol::{CallAction, Features, HeadsDigest, SessionMessage};
 use tox_sync::replica::Replica;
 use tox_sync::session;
 use tox_sync::setting::{Mute, PictureEncoding, PictureFormat, Scope, Setting};
 use tox_sync::store::EventStore;
+use tox_sync::wake::{Alerts, Outcome, Priority, Push};
 use toxcore::types::{Address, ConferenceId, FileId, GroupChatId, MessageType, PublicKey};
 
-/// Upper bound on session message rounds before assuming non-termination.
+/// Upper bound on rounds before assuming non-termination.
 const MAX_ROUNDS: usize = 1000;
 
 #[test]
@@ -69,6 +72,20 @@ fn test_view() {
 #[test]
 fn test_home() {
     run("home.json", include_str!("../conformance/home.json"), home);
+}
+
+#[test]
+fn test_wake() {
+    run("wake.json", include_str!("../conformance/wake.json"), wake);
+}
+
+#[test]
+fn test_preview() {
+    run(
+        "preview.json",
+        include_str!("../conformance/preview.json"),
+        previews,
+    );
 }
 
 #[test]
@@ -271,6 +288,27 @@ fn flag(j: &J) -> bool {
     j.as_bool().expect("bool")
 }
 
+/// Reads the accounts of a client. Cases without them have none.
+fn held(j: &J) -> Vec<HeldAccount> {
+    j.as_array().map_or_else(Vec::new, |accounts| {
+        accounts
+            .iter()
+            .map(|a| HeldAccount {
+                account: pk(&a["account"]),
+                name: text(&a["name"]),
+                home: flag(&a["home"]),
+            })
+            .collect()
+    })
+}
+
+fn held_json(accounts: &[HeldAccount]) -> J {
+    accounts
+        .iter()
+        .map(|a| json!({"account": hex(&a.account.0), "name": a.name, "home": a.home}))
+        .collect()
+}
+
 fn opt<T>(j: &J, read: impl Fn(&J) -> T) -> Option<T> {
     (!j.is_null()).then(|| read(j))
 }
@@ -414,6 +452,7 @@ fn value(j: &J) -> Value {
         "call_relay" => Value::CallRelay(flag(v)),
         "self_key" => Value::SelfKey(pk(v)),
         "avatar" => Value::Avatar(opt(v, |b| BlobId(b32(b)))),
+        "last_online" => Value::LastOnline(uint(v)),
         other => panic!("not a value: {other}"),
     }
 }
@@ -485,6 +524,7 @@ fn value_json(value: &Value) -> J {
         Value::CallRelay(v) => json!({"call_relay": v}),
         Value::SelfKey(v) => json!({"self_key": hex(&v.0)}),
         Value::Avatar(v) => json!({"avatar": v.map(|b| hex(&b.0))}),
+        Value::LastOnline(v) => json!({"last_online": v}),
         Value::Unknown { .. } => unknown,
     }
 }
@@ -742,6 +782,14 @@ fn content(j: &J) -> Content {
             url: text(&c["url"]),
             key: bytes(&c["key"]),
             auth: bytes(&c["auth"]),
+            preview: flag(&c["preview"]),
+        },
+        "device_info" => Content::DeviceInfo {
+            device: pk(&c["device"]),
+            app: text(&c["app"]),
+            host: text(&c["host"]),
+            os: text(&c["os"]),
+            accounts: held(&c["accounts"]),
         },
         other => panic!("not content: {other}"),
     }
@@ -992,11 +1040,26 @@ fn content_json(content: &Content) -> J {
             url,
             key,
             auth,
+            preview,
         } => json!({"push_endpoint": {
             "device": hex(&device.0),
             "url": url,
             "key": hex(key),
             "auth": hex(auth),
+            "preview": preview,
+        }}),
+        Content::DeviceInfo {
+            device,
+            app,
+            host,
+            os,
+            accounts,
+        } => json!({"device_info": {
+            "device": hex(&device.0),
+            "app": app,
+            "host": host,
+            "os": os,
+            "accounts": held_json(accounts),
         }}),
         Content::Unknown { discriminant, .. } => json!({"unknown": discriminant}),
     }
@@ -1032,6 +1095,44 @@ fn features(bits: u64) -> Features {
 
 fn bits(features: &Features) -> u64 {
     tox_proto::deserialize_exact(&tox_proto::serialize(features).unwrap()).unwrap()
+}
+
+fn preview(j: &J) -> Preview {
+    Preview {
+        account: pk(&j["account"]),
+        graph: GraphId(b32(&j["graph"])),
+        event: id(&j["event"]),
+        chat: text(&j["chat"]),
+        lines: list(&j["lines"], |line| Line {
+            kind: u32::try_from(uint(&line["kind"])).expect("a tag"),
+            sender: text(&line["sender"]),
+            text: text(&line["text"]),
+            time: line["time"].as_i64().expect("time"),
+            video: flag(&line["video"]),
+        })
+        .into(),
+        unread: uint(&j["unread"]),
+    }
+}
+
+fn preview_json(p: &Preview) -> J {
+    let line = |line: &Line| {
+        json!({
+            "kind": line.kind,
+            "sender": line.sender,
+            "text": line.text,
+            "time": line.time,
+            "video": line.video,
+        })
+    };
+    json!({
+        "account": hex(&p.account.0),
+        "graph": hex(&p.graph.0),
+        "event": hex(&p.event.0),
+        "chat": p.chat,
+        "lines": p.lines.iter().map(line).collect::<Vec<_>>(),
+        "unread": p.unread,
+    })
 }
 
 fn ids(j: &J) -> Vec<EventId> {
@@ -1245,6 +1346,20 @@ fn state_json(state: &AccountState) -> J {
                     "url": push.url,
                     "key": hex(&push.key),
                     "auth": hex(&push.auth),
+                    "preview": push.preview,
+                }))
+                .collect()
+        ),
+        "device_infos": sorted(
+            state
+                .device_infos
+                .iter()
+                .map(|(device, info)| json!({
+                    "device": hex(&device.0),
+                    "app": info.app,
+                    "host": info.host,
+                    "os": info.os,
+                    "accounts": held_json(&info.accounts),
                 }))
                 .collect()
         ),
@@ -1409,15 +1524,19 @@ fn pool(run: &mut Run, labels: &mut Labels, defaults: &J, case: &mut J) -> Pool 
                 .map(|after| EventId::of(&pool.bytes(after.as_str().unwrap())[0]));
             let mut members = Vec::new();
             for i in 0..uint(&entry["count"]) {
+                let content = match spec.get("content") {
+                    Some(given) => content(given),
+                    None => Content::Notice {
+                        text: i.to_string(),
+                    },
+                };
                 let event = Event {
                     graph: GraphId(b32(&spec["graph"])),
                     author: pk(&spec["author"]),
                     parents: parent.into_iter().collect(),
                     rank: parent.map_or(0, |p| ranks[&p] + 1),
                     time: i as i64,
-                    content: Content::Notice {
-                        text: i.to_string(),
-                    },
+                    content,
                 };
                 let bytes = event.encode();
                 let id = EventId::of(&bytes);
@@ -1643,6 +1762,196 @@ fn store(run: &mut Run, file: &mut J) {
     }
 }
 
+/// Something that happens in a wake case.
+enum Step {
+    Given(J),
+    /// The push service answers a push.
+    Answer(Push, Outcome),
+}
+
+/// Plays a home that only wakes its devices. Time moves to the next step or to
+/// the next time that something is due.
+fn wake(run: &mut Run, file: &mut J) {
+    let base = Labels::of(file);
+    let defaults = file["defaults"].clone();
+    let account = pk(&base.resolve(&json!("%me")));
+    let friends: HashSet<GraphId> = file["graphs"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, spec)| spec.get("friend").is_some())
+        .map(|(name, _)| GraphId(b32(&base.resolve(&json!(format!("${name}"))))))
+        .collect();
+    for case in cases(file, "pushes") {
+        let name = text(&case["name"]);
+        let mut labels = base.clone();
+        let pool = pool(run, &mut labels, &defaults, case);
+        let mut store = EventStore::default();
+        let mut alerts = Alerts::new(account);
+        let devices = |key: &str, default: J| {
+            let devices = case.get(key).cloned().unwrap_or(default);
+            list(&labels.resolve(&devices), pk)
+        };
+        let in_session = devices("in_session", json!([]));
+        for device in devices("devices", json!(["%phone"])) {
+            alerts.register(device, in_session.contains(&device));
+        }
+        let mut answers: VecDeque<J> = case
+            .get("answers")
+            .map_or_else(Vec::new, |answers| list(answers, J::clone))
+            .into();
+        // The second number keeps the order of steps with the same time.
+        let mut steps: BTreeMap<(u64, usize), Step> = BTreeMap::new();
+        for step in case["steps"].as_array().unwrap() {
+            let at = uint(&step["at"]);
+            let every = step.get("every").map_or(0, uint);
+            let label = step.get("recorded").map_or_else(String::new, text);
+            let members = pool.chains.get(&label).cloned().unwrap_or(vec![label]);
+            for (i, member) in members.iter().enumerate() {
+                let mut step = step.clone();
+                if step.get("recorded").is_some() {
+                    step["recorded"] = json!(member);
+                }
+                steps.insert((at + i as u64 * every, steps.len()), Step::Given(step));
+            }
+        }
+        let start = Instant::now();
+        let millis = |time: Instant| u64::try_from((time - start).as_millis()).unwrap();
+        let mut count = steps.len();
+        let mut at = 0;
+        let mut rounds = 0;
+        let mut pushes = Vec::new();
+        while let Some(next) = steps
+            .keys()
+            .map(|(at, _)| *at)
+            .take(1)
+            .chain(alerts.next().map(millis))
+            .min()
+        {
+            rounds += 1;
+            if rounds > MAX_ROUNDS {
+                run.failures.push(format!("{name}: the pushes never end"));
+                break;
+            }
+            at = at.max(next);
+            let now = start + Duration::from_millis(at);
+            while let Some(entry) = steps.first_entry().filter(|entry| entry.key().0 <= at) {
+                match entry.remove() {
+                    Step::Answer(push, outcome) => alerts.sent(&push, outcome, now),
+                    Step::Given(step) => {
+                        happen(
+                            &mut alerts,
+                            &mut store,
+                            &step,
+                            &pool,
+                            &labels,
+                            &friends,
+                            now,
+                        );
+                    }
+                }
+            }
+            let mut due = alerts.due(now);
+            due.sort_by_key(|push| push.device.0);
+            for push in due {
+                pushes.push(json!({
+                    "at": at,
+                    "device": hex(&push.device.0),
+                    "chat": hex(&push.chat.0),
+                    "events": ids_json(&push.events),
+                }));
+                let answer = answers.pop_front().unwrap_or(json!("accepted"));
+                let (after, answer) = match answer.get("late") {
+                    Some(late) => (uint(&late["after"]), late["answer"].clone()),
+                    None => (0, answer),
+                };
+                let outcome = match variant(&answer) {
+                    ("accepted", _) => Outcome::Accepted,
+                    ("gone", _) => Outcome::Gone,
+                    ("failed", wait) => {
+                        Outcome::Failed(opt(wait, |ms| Duration::from_millis(uint(ms))))
+                    }
+                    ("none", _) => continue,
+                    other => panic!("not an answer: {other:?}"),
+                };
+                if after == 0 {
+                    alerts.sent(&push, outcome, now);
+                } else {
+                    count += 1;
+                    steps.insert((at + after, count), Step::Answer(push, outcome));
+                }
+            }
+        }
+        run.expect(&labels, &name, case, "pushes", json!(pushes));
+    }
+}
+
+/// Tells `alerts` what happens in `step` at `now`.
+fn happen(
+    alerts: &mut Alerts,
+    store: &mut EventStore,
+    step: &J,
+    pool: &Pool,
+    labels: &Labels,
+    friends: &HashSet<GraphId>,
+    now: Instant,
+) {
+    let (action, spec) = step
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(key, _)| !["at", "every", "muted"].contains(&key.as_str()))
+        .expect("an action");
+    if action == "recorded" {
+        let event = store.insert(&pool.bytes(&text(spec))[0]).unwrap();
+        let priority = if step.get("muted").is_some_and(flag) {
+            Priority::Muted
+        } else if friends.contains(&store.get(&event).unwrap().graph) {
+            Priority::Friend
+        } else {
+            Priority::Group
+        };
+        return alerts.recorded(store, &event, priority, now);
+    }
+    let given = labels.resolve(spec);
+    match action.as_str() {
+        "heads" => {
+            let heads = SessionMessage::Heads {
+                graph: GraphId(b32(&given["graph"])),
+                heads: ids(&given["heads"]),
+            };
+            alerts.received(store, &pk(&given["device"]), &heads);
+        }
+        "summary" => {
+            let summary = session::summary(&pool.store(&spec["store"]));
+            alerts.received(store, &pk(&given["device"]), &summary);
+        }
+        "session_started" => alerts.session_started(&pk(&given), now),
+        "session_ended" => alerts.session_ended(&pk(&given)),
+        "used" => alerts.used(pk(&given), now),
+        "answered" => alerts.answered(&id(&given)),
+        other => panic!("not a step: {other}"),
+    }
+}
+
+fn previews(run: &mut Run, file: &mut J) {
+    let none = Labels::default();
+    for case in cases(file, "previews") {
+        let name = text(&case["name"]);
+        let mut record = preview(&case["preview"]).record();
+        run.check(&name, "size", &json!(RECORD_SIZE), &json!(record.len()));
+        while record.last() == Some(&0) {
+            record.pop();
+        }
+        run.expect(&none, &name, case, "bytes", json!(hex(&record)));
+        // The last byte is the delimiter.
+        record.pop();
+        let shown = tox_proto::deserialize_exact::<Preview>(&record);
+        let shown = shown.map_or(json!("error"), |p| preview_json(&p));
+        run.expect(&none, &name, case, "shown", shown);
+    }
+}
+
 /// Generates event bytes for view conformance cases. Chat views are verified by
 /// client-specific test runners.
 fn view(run: &mut Run, file: &mut J) {
@@ -1706,6 +2015,8 @@ fn session_cases(run: &mut Run, file: &mut J) {
                 "receive" => {
                     let replies = replica.received(&mut store, message(&labels.resolve(&spec)));
                     run.expect(&labels, &name, step, "replies", replies_json(&replies));
+                    let caught_up = json!(replica.caught_up());
+                    run.expect(&labels, &name, step, "caught_up", caught_up);
                 }
                 "offline" => replica.offline(),
                 "home_add" => {
@@ -1746,6 +2057,8 @@ fn session_cases(run: &mut Run, file: &mut J) {
                     }
                     run.expect(&labels, &name, step, "replica", counts_json(&store));
                     run.expect(&labels, &name, step, "home", counts_json(&home));
+                    let caught_up = json!(replica.caught_up());
+                    run.expect(&labels, &name, step, "caught_up", caught_up);
                 }
                 other => panic!("not a step: {other}"),
             }
@@ -1755,7 +2068,7 @@ fn session_cases(run: &mut Run, file: &mut J) {
 
 /// Returns the action of a step: the key that isn't a result.
 fn variant_of_step(step: &J) -> (String, J) {
-    const RESULTS: [&str; 5] = ["replies", "event", "push", "replica", "home"];
+    const RESULTS: [&str; 6] = ["replies", "event", "push", "replica", "home", "caught_up"];
     let map: &Map<String, J> = step.as_object().unwrap();
     let (action, spec) = map
         .iter()

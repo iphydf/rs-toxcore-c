@@ -25,10 +25,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
-use toxxi::utils::Tell;
+use tox_client::utils::Tell;
 
+use tox_client::msg::SystemEvent;
+use tox_client::runtime;
 use toxxi::app;
-use toxxi::msg::{Msg, SystemEvent};
+use toxxi::msg::Msg;
 use toxxi::terminal::TerminalHandle;
 
 /// Toxxi - A Terminal Tox Client
@@ -94,27 +96,31 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let data_dir = ProjectDirs::from("", "", "toxxi").map(|dirs| dirs.data_dir().to_path_buf());
     if let Some(dir) = &data_dir
-        && let Err(e) = toxxi::utils::private_dir(dir)
+        && let Err(e) = tox_client::utils::private_dir(dir)
     {
         eprintln!("Can't make {} private: {e}", dir.display());
     }
     let config_dir = data_dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let user_dirs = UserDirs::new();
     let dirs = app::Dirs {
-        savedata: args
-            .savedata
-            .map(PathBuf::from)
-            .or_else(|| data_dir.map(|dir| dir.join("savedata.tox"))),
-        downloads: user_dirs
-            .as_ref()
-            .and_then(|dirs| dirs.download_dir())
-            .map_or_else(|| config_dir.join("downloads"), PathBuf::from),
         screenshots: user_dirs
             .as_ref()
             .and_then(|dirs| dirs.picture_dir())
             .map_or_else(|| config_dir.join("screenshots"), PathBuf::from),
-        config: config_dir,
-        device: host_name(),
+        client: runtime::Dirs {
+            savedata: args
+                .savedata
+                .map(PathBuf::from)
+                .or_else(|| data_dir.map(|dir| dir.join("savedata.tox"))),
+            downloads: user_dirs
+                .as_ref()
+                .and_then(|dirs| dirs.download_dir())
+                .map_or_else(|| config_dir.join("downloads"), PathBuf::from),
+            config: config_dir,
+            device: host_name(),
+            app: "toxxi",
+            os: runtime::os_name(),
+        },
     };
 
     let (tx, rx) = mpsc::channel();
@@ -145,7 +151,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         },
         (tx, rx),
-        |_| {},
     )
     .await;
 

@@ -1,8 +1,9 @@
 use std::collections::HashMap;
+use tox_client::config::Config;
+use tox_client::model::{DomainState, FriendInfo, WindowId};
 use toxcore::tox::{Connection, UserStatus};
 use toxcore::types::PublicKey;
-use toxxi::config::Config;
-use toxxi::model::{DomainState, FriendInfo, Model, WindowId};
+use toxxi::model::{Model, UiState};
 
 #[test]
 fn test_reconcile_removes_duplicates_and_migrates_conversations() {
@@ -20,6 +21,7 @@ fn test_reconcile_removes_duplicates_and_migrates_conversations() {
             status_message: "".into(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
     friends.insert(
@@ -30,6 +32,7 @@ fn test_reconcile_removes_duplicates_and_migrates_conversations() {
             status_message: "".into(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
     friends.insert(
@@ -40,6 +43,7 @@ fn test_reconcile_removes_duplicates_and_migrates_conversations() {
             status_message: "".into(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -50,7 +54,7 @@ fn test_reconcile_removes_duplicates_and_migrates_conversations() {
         ..DomainState::new(dummy_address, "Me".into(), "".into(), UserStatus::None)
     };
 
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
 
     model.ensure_friend_window(pk1);
     model.ensure_friend_window(pk2);
@@ -64,6 +68,7 @@ fn test_reconcile_removes_duplicates_and_migrates_conversations() {
             status_message: "Online".into(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
         FriendInfo {
             name: "Friend 3".into(),
@@ -71,6 +76,7 @@ fn test_reconcile_removes_duplicates_and_migrates_conversations() {
             status_message: "Online".into(),
             connection: Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     ];
 
@@ -145,6 +151,7 @@ fn test_reconcile_syncs_friend_names() {
             status_message: "".into(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -155,7 +162,7 @@ fn test_reconcile_syncs_friend_names() {
         ..DomainState::new(dummy_address, "Me".into(), "".into(), UserStatus::None)
     };
 
-    let mut model = Model::new(domain, Config::default(), Config::default());
+    let mut model = Model::new(domain, Config::default(), Config::default(), UiState::new());
 
     model.ensure_friend_window(pk1);
 
@@ -171,6 +178,7 @@ fn test_reconcile_syncs_friend_names() {
         status_message: "".into(),
         connection: Connection::Tcp,
         is_typing: false,
+        last_online: None,
     }];
 
     model.reconcile(new_friends, vec![], vec![]);

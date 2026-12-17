@@ -1,4 +1,4 @@
-use toxxi::msg::{AppCmd, Cmd};
+use tox_client::msg::{AppCmd, Cmd};
 use toxxi::update::handle_enter;
 use toxxi_testing::create_test_model;
 
@@ -77,7 +77,7 @@ fn test_screenshot_command_extension() {
     let cmds = handle_enter(&mut model, "/screenshot myshot 120");
     assert_eq!(cmds.len(), 0);
     assert!(model.domain.console_messages.iter().any(|m| m.content
-        == toxxi::model::MessageContent::Text(
+        == tox_client::model::MessageContent::Text(
             "Usage: /screenshot [filename] [cols rows]".to_owned()
         )));
 }

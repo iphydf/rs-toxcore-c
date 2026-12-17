@@ -1,12 +1,14 @@
 use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::{PeerId, PeerInfo, WindowId};
+use tox_client::msg::{Cmd, ToxAction, ToxEvent};
+use tox_client::sync::event::{Content, GraphId};
 use toxcore::tox::{GroupNumber, UserStatus};
 use toxcore::types::GroupChatId;
 use toxcore::types::GroupRole;
 use toxcore::types::PublicKey;
-use toxxi::model::{Model, PeerId, PeerInfo, WindowId};
-use toxxi::msg::{Cmd, Msg, ToxAction, ToxEvent};
-use toxxi::sync::event::{Content, GraphId};
+use toxxi::model::{Model, Windows};
+use toxxi::msg::Msg;
 use toxxi::ui::draw;
 use toxxi::update::update;
 use toxxi_testing::{create_test_model, send_key};
@@ -71,7 +73,7 @@ fn test_group_nick() {
     assert!(!conv.messages.is_empty());
     let last_msg = conv.messages.last().unwrap();
     assert_eq!(last_msg.sender, "System");
-    if let toxxi::model::MessageContent::Text(text) = &last_msg.content {
+    if let tox_client::model::MessageContent::Text(text) = &last_msg.content {
         assert!(text.contains("NewGroupNick"));
     } else {
         panic!("Expected text message");
@@ -132,7 +134,7 @@ fn test_per_group_nick() {
 
         assert!(!conv.messages.is_empty());
         let last_msg = conv.messages.last().unwrap();
-        if let toxxi::model::MessageContent::Text(text) = &last_msg.content {
+        if let tox_client::model::MessageContent::Text(text) = &last_msg.content {
             assert!(text.contains("GroupTester"));
         }
     }
@@ -160,7 +162,7 @@ fn test_per_group_nick() {
         assert_eq!(conv.self_name, Some("Toxxy".to_string()));
 
         let last_msg = conv.messages.last().unwrap();
-        if let toxxi::model::MessageContent::Text(text) = &last_msg.content {
+        if let tox_client::model::MessageContent::Text(text) = &last_msg.content {
             assert!(text.contains("Toxxy"));
         }
     }
@@ -188,7 +190,7 @@ fn test_group_peer_join_leave_log() {
         .get(&WindowId::Group(chat_id))
         .unwrap();
     let last_msg = conv.messages.last().unwrap();
-    if let toxxi::model::MessageContent::Text(text) = &last_msg.content {
+    if let tox_client::model::MessageContent::Text(text) = &last_msg.content {
         assert_eq!(text, "* Bob joined the group");
     }
 
@@ -201,7 +203,7 @@ fn test_group_peer_join_leave_log() {
         .get(&WindowId::Group(chat_id))
         .unwrap();
     let last_msg = conv.messages.last().unwrap();
-    if let toxxi::model::MessageContent::Text(text) = &last_msg.content {
+    if let tox_client::model::MessageContent::Text(text) = &last_msg.content {
         assert_eq!(text, "* Bob left the group");
     }
 }
@@ -268,7 +270,7 @@ fn test_disable_system_messages() {
     model
         .config
         .enabled_system_messages
-        .retain(|&t| t != toxxi::config::SystemMessageType::Join);
+        .retain(|&t| t != tox_client::config::SystemMessageType::Join);
 
     let join_event = ToxEvent::GroupPeerJoin(
         group_num,
@@ -307,7 +309,7 @@ fn test_disable_system_messages() {
     model
         .config
         .enabled_system_messages
-        .push(toxxi::config::SystemMessageType::Join);
+        .push(tox_client::config::SystemMessageType::Join);
     update(
         &mut model,
         Msg::Tox(ToxEvent::GroupPeerJoin(
@@ -350,7 +352,7 @@ fn test_nick_feedback_visibility() {
         .unwrap();
 
     let has_confirmation = conv.messages.iter().any(|msg| {
-        if let toxxi::model::MessageContent::Text(text) = &msg.content {
+        if let tox_client::model::MessageContent::Text(text) = &msg.content {
             text.contains("Group nickname set to")
         } else {
             false
@@ -384,7 +386,7 @@ fn test_nick_show_feedback_visibility() {
         .unwrap();
 
     let has_feedback = conv.messages.iter().any(|msg| {
-        if let toxxi::model::MessageContent::Text(text) = &msg.content {
+        if let tox_client::model::MessageContent::Text(text) = &msg.content {
             text.contains("Your current name:")
         } else {
             false

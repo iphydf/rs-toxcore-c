@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use tox_proto::{Kept, ToxSerialize, Variant};
 use toxcore::types::PublicKey;
 
-use crate::event::{ChatId, ChatKind, Content, EventId, GraphId};
+use crate::event::{ChatId, ChatKind, Content, EventId, GraphId, HeldAccount};
 use crate::fact::{Facts, Subject, Value};
 use crate::setting::{Scope, Setting};
 use crate::store::EventStore;
@@ -17,6 +17,20 @@ pub struct PushEndpoint {
     pub url: String,
     pub key: Vec<u8>,
     pub auth: Vec<u8>,
+    /// True if pushes contain a `Preview`.
+    pub preview: bool,
+}
+
+/// Self-description of a device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceInfo {
+    /// Name of the client.
+    pub app: String,
+    /// Device name of a phone, or host name of a computer.
+    pub host: String,
+    pub os: String,
+    /// All accounts of the client, including this one.
+    pub accounts: Vec<HeldAccount>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -94,6 +108,8 @@ pub struct AccountState {
     pub devices: HashMap<PublicKey, String>,
     /// Registered Web Push endpoints by device key.
     pub push_endpoints: HashMap<PublicKey, PushEndpoint>,
+    /// Device descriptions by device key.
+    pub device_infos: HashMap<PublicKey, DeviceInfo>,
     /// Results of `NewChat` and `JoinChat` events (`None` if Tox refused),
     /// indexed by intent event ID.
     pub chats_joined: HashMap<EventId, Option<ChatId>>,
@@ -269,12 +285,14 @@ impl AccountState {
             Content::DeviceGone { pk } => {
                 self.devices.remove(pk);
                 self.push_endpoints.remove(pk);
+                self.device_infos.remove(pk);
             }
             Content::PushEndpoint {
                 device,
                 url,
                 key,
                 auth,
+                preview,
             } => {
                 if url.is_empty() {
                     self.push_endpoints.remove(device);
@@ -285,9 +303,27 @@ impl AccountState {
                             url: url.clone(),
                             key: key.clone(),
                             auth: auth.clone(),
+                            preview: *preview,
                         },
                     );
                 }
+            }
+            Content::DeviceInfo {
+                device,
+                app,
+                host,
+                os,
+                accounts,
+            } => {
+                self.device_infos.insert(
+                    *device,
+                    DeviceInfo {
+                        app: app.clone(),
+                        host: host.clone(),
+                        os: os.clone(),
+                        accounts: accounts.clone(),
+                    },
+                );
             }
             Content::ChatJoined { intent, chat } => {
                 self.chats_joined.insert(*intent, *chat);

@@ -192,12 +192,15 @@ impl<'a> EventDhtNodesResponse<'a> {
 
     pub fn ip(&self) -> &str {
         unsafe {
-            let ptr =
-                ffi::tox_event_dht_nodes_response_get_ip(self.0) as *const std::os::raw::c_char;
+            let ptr = ffi::tox_event_dht_nodes_response_get_ip(self.0) as *const u8;
             if ptr.is_null() {
                 ""
             } else {
-                std::ffi::CStr::from_ptr(ptr).to_str().unwrap_or("")
+                std::str::from_utf8(std::slice::from_raw_parts(
+                    ptr,
+                    ffi::tox_event_dht_nodes_response_get_ip_length(self.0) as usize,
+                ))
+                .unwrap_or("")
             }
         }
     }

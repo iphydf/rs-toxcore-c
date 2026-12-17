@@ -1,7 +1,8 @@
+use tox_client::model::{FriendInfo, PeerId, PeerInfo, WindowId};
 use toxcore::tox::{ConferenceNumber, Connection, GroupNumber, UserStatus};
 use toxcore::types::{GroupChatId, MessageType, PublicKey};
 use toxxi::completion::{self, complete_command_arguments, complete_text};
-use toxxi::model::{FriendInfo, Model, PeerId, PeerInfo, WindowId};
+use toxxi::model::{Model, Windows};
 use toxxi_testing as testing;
 
 fn create_test_model() -> Model {
@@ -18,6 +19,7 @@ fn create_test_model() -> Model {
             status_message: "".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -29,6 +31,7 @@ fn create_test_model() -> Model {
             status_message: "".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -119,6 +122,7 @@ fn friend_remove_offers_friends_and_device_remove_offers_devices() {
             status_message: "".to_string(),
             connection: Connection::None,
             is_typing: false,
+            last_online: None,
         },
     );
     model.config.sync_devices.push(phone);
@@ -154,7 +158,10 @@ fn friend_remove_offers_friends_and_device_remove_offers_devices() {
         .into_iter()
         .map(|(s, _)| s)
         .collect();
-    assert_eq!(subcommands, ["pair", "allow", "remove", "list", "name"]);
+    assert_eq!(
+        subcommands,
+        ["pair", "allow", "remove", "list", "map", "name"]
+    );
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use std::time::{Duration, Instant};
-use toxxi::worker::{InitialState, get_initial_state};
+use tox_client::worker::{InitialState, get_initial_state};
 use toxxi_testing::tester::TestClient;
 
 /// Returns true if the saved profile passes `check` within 5 seconds, without

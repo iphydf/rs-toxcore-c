@@ -1,8 +1,11 @@
 use ratatui::{Terminal, backend::TestBackend};
+use tox_client::model::{ConsoleMessageType, WindowId};
+use tox_client::msg::ToxEvent;
+use tox_client::view::View;
 use toxcore::tox::FriendMessageId;
 use toxcore::types::{MessageType, PublicKey};
-use toxxi::model::{ConsoleMessageType, WindowId};
-use toxxi::msg::{Msg, ToxEvent};
+use toxxi::model::Windows;
+use toxxi::msg::Msg;
 use toxxi::ui::draw;
 use toxxi::update::update;
 use toxxi_testing::create_test_model;
@@ -452,16 +455,17 @@ fn test_ui_sidebar_friend_name_fallback() {
     // Insert a friend before creating any conversation window.
     model.domain.friends.insert(
         pk,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "green_potato".to_string(),
             public_key: Some(pk),
             status_message: "I am a potato".to_string(),
             connection: toxcore::tox::Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
 
-    model.invalidate_sidebar_cache();
+    model.ui.list_changed();
 
     let backend = TestBackend::new(80, 20);
     let mut terminal = Terminal::new(backend).unwrap();
@@ -508,12 +512,13 @@ fn test_ui_sidebar_selection_highlight() {
     let pk = PublicKey([1u8; 32]);
     model.domain.friends.insert(
         pk,
-        toxxi::model::FriendInfo {
+        tox_client::model::FriendInfo {
             name: "FriendA".to_string(),
             public_key: Some(pk),
             status_message: "".into(),
             connection: toxcore::tox::Connection::Tcp,
             is_typing: false,
+            last_online: None,
         },
     );
 
@@ -553,7 +558,7 @@ fn test_ui_sidebar_selection_highlight() {
         conv.name = "ConfC".to_string();
     }
 
-    model.invalidate_sidebar_cache();
+    model.ui.list_changed();
 
     let backend = TestBackend::new(80, 40); // Tall enough to show all
     let mut terminal = Terminal::new(backend).unwrap();

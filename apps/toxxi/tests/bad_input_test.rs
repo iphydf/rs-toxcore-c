@@ -1,4 +1,5 @@
-use toxxi::model::{ConsoleMessageType, Model};
+use tox_client::model::ConsoleMessageType;
+use toxxi::model::Model;
 use toxxi::update::handle_command;
 use toxxi_testing::create_test_model;
 

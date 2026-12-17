@@ -1,12 +1,13 @@
-use toxcore::tox::{Address, FriendMessageId, GroupNumber, GroupPeerNumber, UserStatus};
-use toxcore::types::{GroupChatId, GroupRole, MessageType, PublicKey};
-use toxxi::config::{Config, SystemMessageType};
-use toxxi::model::{
-    GroupReconcileInfo, Message, MessageStatus, Model, ToxSelfInfo, WindowId, load_or_initialize,
-    save_state,
+use tox_client::config::{Config, SystemMessageType};
+use tox_client::model::{GroupReconcileInfo, Message, MessageStatus, ToxSelfInfo, WindowId};
+use tox_client::msg::{Cmd, IOAction, SystemEvent, ToxAction, ToxEvent};
+use tox_client::sync::store::{EVENTS_FILE, append_log};
+use toxcore::tox::{
+    Address, Connection, FriendMessageId, GroupNumber, GroupPeerNumber, UserStatus,
 };
-use toxxi::msg::{Cmd, IOAction, Msg, SystemEvent, ToxAction, ToxEvent};
-use toxxi::sync::store::{EVENTS_FILE, append_log};
+use toxcore::types::{GroupChatId, GroupRole, MessageType, PublicKey};
+use toxxi::model::{Model, load_or_initialize, save_state};
+use toxxi::msg::Msg;
 use toxxi::update::{handle_command, update};
 use toxxi_testing::start;
 
@@ -34,6 +35,23 @@ fn messages(model: &Model) -> Vec<(String, bool, Option<String>, MessageStatus)>
             )
         })
         .collect()
+}
+
+#[test]
+fn test_a_restart_reads_no_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = start(dir.path(), &[ALICE]);
+    model.focus(WindowId::Friend(ALICE));
+    let hi = ToxEvent::Message(ALICE, MessageType::Normal, b"hi".to_vec());
+    let cmds = update(&mut model, Msg::Tox(hi));
+    save(dir.path(), &cmds);
+    save_state(dir.path(), &model).unwrap();
+
+    let mut model = start(dir.path(), &[ALICE]);
+    let online = ToxEvent::FriendStatus(ALICE, Connection::Udp);
+    update(&mut model, Msg::Tox(online));
+    update(&mut model, Msg::System(SystemEvent::Tick));
+    assert!(model.account.read.is_empty());
 }
 
 #[test]

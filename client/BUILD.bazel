@@ -1,0 +1,40 @@
+load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rustfmt_test")
+load("//rs-toxcore-c/linter:defs.bzl", "rust_tokstyle")
+
+rust_library(
+    name = "tox_client",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//rs-toxcore-c:tox_sync",
+        "//rs-toxcore-c:toxcore",
+        "//rs-toxcore-c/tox-proto",
+        "@crates//:chrono",
+        "@crates//:chrono-tz",
+        "@crates//:rand",
+        "@crates//:regex",
+        "@crates//:reqwest",
+        "@crates//:ring",
+        "@crates//:serde",
+        "@crates//:serde_json",
+        "@crates//:tokio",
+    ],
+)
+
+rust_clippy(
+    name = "clippy",
+    testonly = True,
+    deps = [":tox_client"],
+)
+
+rust_tokstyle(
+    name = "tokstyle",
+    testonly = True,
+    deps = [":tox_client"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":tox_client"],
+)

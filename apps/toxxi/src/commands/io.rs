@@ -1,10 +1,11 @@
 use super::friend_arg;
 use crate::completion::complete_friends;
-use crate::disk::Disk;
-use crate::model::{LogFilters, MessageContent, Model, TransferStatus, WindowId};
-use crate::msg::{Cmd, IOAction, ToxAction};
+use crate::model::{LogFilters, Model, Windows};
 use std::path::PathBuf;
-use toxcore::types::{FileControl, FileId, FileKind, LogLevel};
+use tox_client::disk::Disk;
+use tox_client::model::{MessageContent, TransferStatus, WindowId};
+use tox_client::msg::{Cmd, IOAction, ToxAction};
+use toxcore::types::{FileControl, FileId, LogLevel};
 
 use super::CommandDef;
 
@@ -100,7 +101,7 @@ pub const COMMANDS: &[CommandDef] = &[
 
                     let mut resume_file_id = None;
                     if let Some(id) = rest.get(1) {
-                        let Some(id) = crate::utils::parse_hex(id).map(FileId) else {
+                        let Some(id) = tox_client::utils::parse_hex(id).map(FileId) else {
                             model.add_error_message(MessageContent::Text(format!(
                                 "Not a file ID: {}",
                                 id
@@ -110,41 +111,37 @@ pub const COMMANDS: &[CommandDef] = &[
                         resume_file_id = Some(id);
                     }
 
-                    if let Some(file_size) = model.disk.size(path) {
-                        let filename = path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| "file".to_owned());
-
-                        let status_msg = if let Some(fid) = resume_file_id {
-                            format!(
-                                "Resuming file send: {} ({} bytes, ID: {})",
-                                filename, file_size, fid
-                            )
-                        } else {
-                            format!("Sending file: {} ({} bytes)", filename, file_size)
-                        };
-
-                        model.add_status_message(MessageContent::Text(status_msg));
-                        return vec![Cmd::Tox(ToxAction::FileSend {
-                            friend: pk,
-                            kind: FileKind::DATA,
-                            size: file_size,
-                            name: filename,
-                            path: path_buf,
-                            resume: resume_file_id,
-                        })];
-                    } else {
-                        model.add_error_message(MessageContent::Text(format!(
-                            "File not found: {}",
-                            path.display()
-                        )));
-                        return vec![];
-                    }
+                    return match tox_client::update::send_file(
+                        model,
+                        pk,
+                        path_buf.clone(),
+                        resume_file_id,
+                    ) {
+                        Some(action) => {
+                            if let ToxAction::FileSend { name, size, .. } = &action {
+                                let status_msg = match resume_file_id {
+                                    Some(fid) => format!(
+                                        "Resuming file send: {} ({} bytes, ID: {})",
+                                        name, size, fid
+                                    ),
+                                    None => format!("Sending file: {} ({} bytes)", name, size),
+                                };
+                                model.add_status_message(MessageContent::Text(status_msg));
+                            }
+                            vec![Cmd::Tox(action)]
+                        }
+                        None => {
+                            model.add_error_message(MessageContent::Text(format!(
+                                "File not found: {}",
+                                path.display()
+                            )));
+                            vec![]
+                        }
+                    };
                 }
                 "accept" | "pause" | "resume" | "cancel" => {
                     let file_id_str = rest[0];
-                    match crate::utils::decode_hex(file_id_str) {
+                    match tox_client::utils::decode_hex(file_id_str) {
                         Some(bytes) if bytes.len() == 32 => {
                             let mut arr = [0u8; 32];
                             arr.copy_from_slice(&bytes);
@@ -193,7 +190,7 @@ pub const COMMANDS: &[CommandDef] = &[
                                     FileControl::Resume
                                 }
                                 "cancel" => {
-                                    return crate::update::cancel_transfer(model, pk, file_id);
+                                    return tox_client::update::cancel_transfer(model, pk, file_id);
                                 }
                                 _ => unreachable!(),
                             };

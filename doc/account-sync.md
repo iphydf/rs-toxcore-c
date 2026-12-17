@@ -31,6 +31,14 @@ members (groups sync as seen by the home).
     state. The home records each device's Tox name with `Device` (and updates
     it on rename). The name should identify both device and client, like
     `Pixel 7 (toxxi)`, because a user may link several.
+-   **Device info**: each device, the home included, describes itself with
+    `DeviceInfo`: the client, the host, the operating system and the accounts
+    the client holds. A device writes one after catching up with the home, and
+    again on any change.
+    Devices are friends of the home. Their `Connection` and `LastOnline` facts
+    show when they were online. Clients can show where each copy of the account
+    runs, and through the accounts each client holds, where the other accounts
+    are.
 
 ### Pairing
 
@@ -120,9 +128,13 @@ Account graph:
 | 80 | `JoinChat[chat_id: bin, password: str?]` | The home joins a public group by its chat ID; any device |
 | 81 | `InviteToChat[chat: ChatId, friend: bin]` | The home invites a friend to a chat; any device |
 | 82 | `ChatJoined[intent: bin, chat: ChatId?]` | Per intent, last writer wins; what the home made of `NewChat` or `JoinChat` event `intent`: the chat, or none where Tox refused; home |
-| 83 | `PushEndpoint[device: bin, url: str, key: bin, auth: bin]` | Per `device`, last writer wins, until a `DeviceGone` for it; where the home wakes `device` (see Waking devices), nowhere if `url` is empty; only `device` itself |
+| 83 | `PushEndpoint[device: bin, url: str, key: bin, auth: bin, preview: bool]` | Per `device`, last writer wins, until a `DeviceGone` for it; where the home wakes `device` (see Waking devices), nowhere if `url` is empty; `preview` asks for a `Preview` in each push; only `device` itself |
+| 84 | `DeviceInfo[device: bin, app: str, host: str, os: str, accounts: [HeldAccount]]` | Per `device`, last writer wins, until a `DeviceGone` for it; `device` runs the client `app` on `host` (a phone's device name or a computer's host name) with `os`, and the client holds `accounts`, this one too; only `device` itself |
 
 `ChatId` is `[kind: uint, id: bin]`: 0 group, 1 conference.
+
+`HeldAccount` is `[account: bin, name: str, home: bool]`: the key of the home,
+the name of the account, and whether the client is the home.
 
 -   The home writes `WantFriend` and `UnwantFriend` to record the current friend
     list. Devices write these events to add, accept, or remove friends.
@@ -190,9 +202,9 @@ Conversation graphs:
 | 2 | `Sent[intent: bin]` | Home, once toxcore accepted the message |
 | 3 | `Delivered[intent: bin]` | Home, on the friend's read receipt |
 | 4 | `Notice[text: str]` | Home: anything else worth a line, in the home's words |
-| 5 | `File[sender: str, file_id: bin?, name: str, size: uint, incoming: bool, blob: bin?]` | Home, when a transfer starts; any device, as "please send blob `blob`" in a friend chat, or in a group chat to a home that refuses |
+| 5 | `File[sender: str, file_id: bin?, name: str, size: uint, incoming: bool, blob: bin?]` | Home, when a transfer starts; any device, as "please send blob `blob`" |
 | 6 | `FileEnded[file: bin, ok: bool, blob: bin?]` | Home, when it finishes or fails; `blob` is set, and held by the home, when it ended well |
-| 7 | `FileAnswered[file: bin, accepted: bool]` | Any device: accept or decline `file`; the home ends a file it no longer has as failed |
+| 7 | `FileAnswered[file: bin, accepted: bool]` | Any device: accept or decline an incoming `file`, or cancel an outgoing one; the home ends a file it no longer has as failed |
 | 8 | `Call[sender: str, incoming: bool, video: bool]` | Home, when a call with the friend starts ringing |
 | 9 | `CallEnded[call: bin, duration: uint?, declined: bool]` | Home, when `call` ends; `duration` connected time in ms, if any; `declined` if it rang here and was declined |
 | 10 | `ReceivedPrivately[from: bin, sender: str, message: bin, kind: uint]` | Home, for a message to the account alone in a group |
@@ -260,6 +272,7 @@ Subject = Account                 -- tag 0
 | 17 | `CallRelay(bool)` | Account: the home connects devices to its calls | live | |
 | 18 | `SelfKey(bin)` | Chat, groups only: our key in it, which is its own | yes | |
 | 19 | `Avatar(bin?)` | Account, Friend: the blob of their avatar image, none when they have none | yes | Account |
+| 20 | `LastOnline(uint)` | Friend, while not online: when they were last online, in ms since the epoch | live | |
 
 Tox's own values: `UserStatus` 0 online, 1 away, 2 busy; `Connection` 0 none,
 1 TCP, 2 UDP; `Role` 0 founder, 1 moderator, 2 user, 3 observer; `Privacy`
@@ -272,6 +285,9 @@ device. Unknown kinds and values are kept, passed on, and show nothing.
 -   *Live* facts change too often and are only true while the home is online.
     They're sent in-session (`Facts`) and never stored. Chat membership is
     live.
+-   The home sends `LastOnline` when a friend goes offline and when a session
+    starts with the friend offline. Devices show it only while `Connection` is
+    none.
 -   A *wish* (`Want[subject, value]`) requests a fact value. For the kinds
     marked in the table, the home updates Tox to match and records the
     resulting fact. A refused wish leaves the fact unchanged. Wishes are
@@ -328,7 +344,9 @@ transfers are only supported in friend chats.
     with `incoming: false`, no `file_id`, and the `blob` ID (serving as both
     message and intent). The home fetches the blob if needed, sends the file
     when the friend is online, and writes `FileEnded`. If the device no longer
-    has the blob, the transfer fails.
+    has the blob, the transfer fails. Until the file has ended, any device can
+    cancel it with `FileAnswered`. The home then stops fetching and sending it,
+    and ends it as failed.
 -   **From a friend**: the home writes `File` with `incoming: true`. The home
     accepts the transfer when a device sends `FileAnswered` (or immediately if
     configured on the home). Devices automatically accept files up to the
@@ -373,22 +391,82 @@ endpoint.
 
 The home wakes a device for the events a person wants to hear about:
 `Received`, `ReceivedPrivately`, `File` and `Call` with `incoming`,
-`FriendRequest` and `ChatInvite`. When it writes one, it sends a push message
-to each device that has an endpoint and no session:
+`FriendRequest` and `ChatInvite`. For each device with an endpoint, it keeps a
+list of these events, without those from muted chats. An event stays on the list
+until one of these things happens:
 
--   The payload carries the encoded event bytes, padded to 3072 bytes and
-    encrypted with RFC 8291 (`aes128gcm`, single record) to hide the event size.
-    Events larger than 3072 bytes are omitted, sending an empty payload that
-    only wakes the device.
--   One message per device at a time. Events written while one is on its way
-    go in the next message, which carries only the newest of them.
+-   The device confirms the event (see the session below).
+-   The chat is read up to this event (`ReadUpTo`). Requests and invites need an
+    answer instead.
+-   The user answers or declines it. If nobody answers a call, we replace it by
+    the `CallEnded` event and push that as a missed call.
+-   The chat is muted or removed.
+-   The push service accepts a push with the event.
+-   A day passes.
+
+An event is due at once, or after 10 seconds if the device is in a session. Tox
+can take half a minute to notice that a device stopped or lost the network. The
+event also waits for 10 seconds if the user was active in the home or on another
+device during the last 5 minutes. When a device starts a session, all events on
+its list wait for 10 seconds.
+
+When an event is due, we send one push with all waiting events of that chat.
+Invites belong to the chat with the friend who sent them.
+
+-   There is one push per device at a time, and a pause of 5 seconds after it.
+    Push services may drop a push if the next one comes too soon.
+-   After a push, the chat waits for 10 seconds, then 20, 40 and so on. The
+    longest wait is 1 minute for friends, and 15 minutes for groups and friend
+    requests. We start again at 10 seconds when the user reads the chat, or when
+    the device confirms something in it.
+-   Calls go first. They only wait for earlier calls in the same chat.
+-   If there is no answer within 30 seconds, the push has failed. We then wait
+    for 1 minute before the next push to this device. With more failures, this
+    grows to 2, 4, 8 and 15 minutes. If the answer has a `Retry-After`, we use
+    that instead, but never more than a day.
+-   404 and 410 mean that the endpoint is gone. We don't use it again until the
+    device starts a session or records an endpoint.
 -   The request has `TTL: 86400` and `Urgency: high`.
--   On 404 or 410, the endpoint is gone. The home sends nothing more to it
-    until the device records a new one.
+-   We encrypt the payload with RFC 8291 (`aes128gcm`, single record). It's
+    empty unless the device asks for a `Preview`. If the operating system allows
+    it, devices drop pushes that they can't decrypt.
 
-When woken, the device displays the event using the same `Mute` settings as
-normal synced events, then connects to sync. Older devices and homes that do not
-recognise `PushEndpoint` ignore it safely.
+We only keep the list in memory. If the home restarts, it forgets about waiting
+events. Devices get them in the next session.
+
+When woken, the device stays online until it has caught up with the home (see
+the session below) and shows new events as usual. Late confirmation can wake a
+device that holds the events already. It then finds
+nothing new.
+
+### Previews
+
+Some phones don't start the app for a push. For those, the push itself can
+contain the new messages:
+
+```
+Preview = [account: bin, graph: bin, event: bin, chat: str, lines: [Line],
+           unread: uint]
+Line    = [kind: uint, sender: str, text: str, time: int, video: bool]
+```
+
+-   `graph` is the chat, or the account graph for a `FriendRequest`. We also
+    need the `account`, because all accounts in a group have the same graph.
+-   `event` is the newest event in the push.
+-   `chat` is the name of the friend or group. It's empty for a `FriendRequest`.
+-   `lines` has the events from oldest to newest. `kind` is the tag of the
+    content. A missed call has the tag of `CallEnded`, but the `time` and
+    `video` of the call.
+-   `text` is the message without its quotes, or the name of a file or group.
+    It's empty for calls. An action has the text `* <name> <message>`.
+-   `sender` is empty for friends and for actions.
+-   `unread` is the number of unread messages in the account, without those in
+    muted chats.
+
+The record to encrypt always has 2048 bytes: the preview, the delimiter (2) and
+zeros. This hides the length of the messages. We cut names to 128 bytes. If the
+preview is still too long, we leave out the oldest lines. If the newest line is
+too long by itself, we cut its text. We never split a character.
 
 ## Transport
 
@@ -455,9 +533,7 @@ Session:
     first. The home replies to a repeated `Hello` from a device with another
     `Hello` (in case the device restarted before Tox noticed); devices do not
     reply to `Hello`. `features` is a bitmask where bit 0 is account sync and
-    unknown bits are preserved and ignored. Bit 1 enables refusals. When
-    enabled, the home stores events it cannot carry out and replies with
-    `Refused`.
+    unknown bits are preserved and ignored.
 2.  Both sides send `Summary` listing all local graphs. The home also sends
     `Facts` with `all` set to true.
 3.  When receiving a `Summary`, reply with `Heads` for each local graph with a
@@ -468,6 +544,17 @@ Session:
     graph reaches the desired history depth.
 5.  New events are then pushed as `Events` when written. An unknown parent
     triggers a `Want`.
+6.  Devices confirm each `Events` message. After storing the events, a device
+    sends `Heads` for each graph in the message, along with the other replies.
+    The home takes an event as confirmed when the device's `Heads` for that
+    graph has the event or an event that builds on it. The same digest in the
+    `Summary` of a device confirms all events in the graph. A device that stops
+    before storing the events never confirms them.
+
+A device has caught up once it holds everything the home had at the start of
+the session. The device then has the `Summary` from the home, and `Heads` from
+the home for each graph where the two summaries differ. It holds every head
+named in those `Heads` and waits for no answer.
 
 A replica may keep conversation graphs partial (storing only heads and recent
 events) and fetch older messages with `History` on scroll-back. Replicas use
@@ -493,9 +580,7 @@ lost. A device shows
 the event as failed, with the reason. An event the home can't carry out yet
 waits until it can, also over a restart. A message or file to a chat waits
 until the home is in the chat, even one that Tox lost, as after a kick.
-Events a device may not write at all are still dropped. A device sends files
-to a group chat only to a home that refuses, because older homes drop such a
-file and every later event that builds on it.
+Events a device may not write at all are still dropped.
 
 At the start of a session, the replica asks about every graph with a gap.
 After a restart in the middle of a catch-up it may hold all heads already.
@@ -569,15 +654,26 @@ The cases in `sync/conformance` are checked against both implementations.
     without effect so the graph has no gaps.
 -   Removing a device terminates the active session and rejects future
     connections. No key rotation is needed because Tox encrypts traffic per
-    friend.
+    friend. Only devices with `preview` need a new push key, because the removed
+    device can encrypt any text for the old one.
 -   Events aren't signed; replicas trust events relayed through the home.
 -   Check all size limits before decoding or storing data.
 -   Accept a blob transfer only from the requested friend and only if the blob
     ID matches the request.
 -   Because any friend can send an avatar, clients must enforce a pixel limit
     when decoding avatar images.
--   A push service sees when the home wakes a device and how often, but not
-    what for: every message is encrypted for the device and has the same size.
+-   A push without `preview` carries no event, so no event leaves Tox, now or
+    after a device key is stolen. With `preview`, names and messages leave Tox
+    in encrypted form. The push service can't read them, but someone who stores
+    the pushes and steals the push key later can. To limit this, a device should
+    make a new key on every day that it's used, and delete the old one a day
+    later.
+-   The push service sees when the home wakes a device, how often, and the
+    addresses of both. A device that wants none of this registers no endpoint
+    and stays online or syncs only while open.
+-   Someone who knows the URL of an endpoint can send pushes to it. This is not
+    enough to wake a device that can drop them. Other phones show a notification
+    without any text from the push.
 -   Nothing is encrypted at rest. Group passwords (kept facts, invite answers)
     are in plaintext in the account graph on every device and in `events.log`.
 
